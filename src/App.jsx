@@ -46,6 +46,9 @@ import {
   Eye,
   X,
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Images,
 } from "lucide-react";
 import { auth, db, ADMIN_EMAIL } from "./firebase";
 
@@ -92,6 +95,14 @@ const btnAnim =
 
 const dmThreadKey = (a, b) => [a, b].sort().join("__");
 
+const DEFAULT_HOME = {
+  badge: "Konsol Rekabet Merkezi",
+  title: "PUBG Konsol Topluluğu",
+  subtitle:
+    "Takımları incele, kadro ilanlarından oyuncu profillerine gir, özel DM veya takım sohbetiyle organize ol ve turnuvalara kayıt yaptır.",
+  heroImageUrl: "",
+};
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -115,6 +126,9 @@ export default function App() {
   const [globalMessages, setGlobalMessages] = useState([]);
   const [teamMessages, setTeamMessages] = useState([]);
   const [dmMessages, setDmMessages] = useState([]);
+  const [homeConfig, setHomeConfig] = useState(DEFAULT_HOME);
+  const [homeSlides, setHomeSlides] = useState([]);
+  const [slideIndex, setSlideIndex] = useState(0);
 
   // Navigation & modals
   const [activeTab, setActiveTab] = useState("home");
@@ -124,7 +138,7 @@ export default function App() {
   const [notice, setNotice] = useState(null);
 
   // Chat state
-  const [chatChannel, setChatChannel] = useState("global"); // global | team | dm
+  const [chatChannel, setChatChannel] = useState("global");
   const [dmPeerId, setDmPeerId] = useState("");
   const [chatText, setChatText] = useState("");
 
@@ -144,7 +158,14 @@ export default function App() {
   const [postDesc, setPostDesc] = useState("");
 
   // Admin forms
-  const [adminSubTab, setAdminSubTab] = useState("tournaments");
+  const [adminSubTab, setAdminSubTab] = useState("home");
+  const [homeBadgeInput, setHomeBadgeInput] = useState(DEFAULT_HOME.badge);
+  const [homeTitleInput, setHomeTitleInput] = useState(DEFAULT_HOME.title);
+  const [homeSubtitleInput, setHomeSubtitleInput] = useState(DEFAULT_HOME.subtitle);
+  const [homeHeroImgData, setHomeHeroImgData] = useState("");
+  const [slideTitleInput, setSlideTitleInput] = useState("");
+  const [slideImgData, setSlideImgData] = useState("");
+
   const [newsTitle, setNewsTitle] = useState("");
   const [newsBody, setNewsBody] = useState("");
   const [newsImgData, setNewsImgData] = useState("");
@@ -224,9 +245,36 @@ export default function App() {
       safeSub("messages", setGlobalMessages, byTime),
       safeSub("teamMessages", setTeamMessages, byTime),
       safeSub("dms", setDmMessages, byTime),
+      safeSub("homeSlides", setHomeSlides, byTime),
+      onSnapshot(
+        doc(db, "homeConfig", "main"),
+        (snap) => {
+          if (snap.exists()) {
+            const merged = { ...DEFAULT_HOME, ...snap.data() };
+            setHomeConfig(merged);
+            setHomeBadgeInput(merged.badge);
+            setHomeTitleInput(merged.title);
+            setHomeSubtitleInput(merged.subtitle);
+            setHomeHeroImgData(merged.heroImageUrl || "");
+          }
+        },
+        () => {}
+      ),
     ];
     return () => unsubs.forEach((u) => u());
   }, []);
+
+  useEffect(() => {
+    if (homeSlides.length <= 1) return;
+    const timer = setInterval(() => {
+      setSlideIndex((prev) => (prev + 1) % homeSlides.length);
+    }, 4500);
+    return () => clearInterval(timer);
+  }, [homeSlides.length]);
+
+  useEffect(() => {
+    if (slideIndex >= homeSlides.length) setSlideIndex(0);
+  }, [homeSlides.length, slideIndex]);
 
   const currentProfile = useMemo(
     () => users.find((u) => u.id === user?.uid) || null,
@@ -495,7 +543,6 @@ export default function App() {
     notify("İlan yayınlandı.");
   };
 
-  // Chat send
   const sendChatMessage = async (e) => {
     e.preventDefault();
     if (!user) return notify("Mesaj göndermek için giriş yapın.", "err");
@@ -553,6 +600,43 @@ export default function App() {
   };
 
   // Admin actions
+  const saveHomeConfig = async (e) => {
+    e.preventDefault();
+    try {
+      await setDoc(
+        doc(db, "homeConfig", "main"),
+        {
+          badge: homeBadgeInput.trim() || DEFAULT_HOME.badge,
+          title: homeTitleInput.trim() || DEFAULT_HOME.title,
+          subtitle: homeSubtitleInput.trim() || DEFAULT_HOME.subtitle,
+          heroImageUrl: homeHeroImgData || "",
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+      notify("Ana sayfa güncellendi.");
+    } catch (err) {
+      notify(`Ana sayfa kaydedilemedi (${err.code || "hata"})`, "err");
+    }
+  };
+
+  const addHomeSlide = async (e) => {
+    e.preventDefault();
+    if (!slideImgData) return notify("Önce bir slayt görseli seçin.", "err");
+    try {
+      await addDoc(collection(db, "homeSlides"), {
+        title: slideTitleInput.trim() || "PUBG Konsol Vitrin",
+        imageUrl: slideImgData,
+        createdAt: Date.now(),
+      });
+      setSlideTitleInput("");
+      setSlideImgData("");
+      notify("Slayt eklendi.");
+    } catch (err) {
+      notify(`Slayt eklenemedi (${err.code || "hata"})`, "err");
+    }
+  };
+
   const addNews = async (e) => {
     e.preventDefault();
     if (!newsTitle.trim()) return;
@@ -662,6 +746,8 @@ export default function App() {
       </div>
     );
   }
+
+  const activeSlide = homeSlides[slideIndex] || null;
 
   return (
     <div
@@ -799,7 +885,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Team Inspection Modal (works without joining) */}
+      {/* Team Inspection Modal */}
       {inspectedTeam && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#1A1D24] border border-[#F2A900]/40 rounded-2xl max-w-xl w-full p-6 space-y-5 max-h-[88vh] overflow-y-auto">
@@ -813,8 +899,7 @@ export default function App() {
                 <div>
                   <h2 className="text-2xl font-black">{inspectedTeam.name}</h2>
                   <div className="text-xs text-gray-400">
-                    Kaptan: {inspectedTeam.captainTag} •{" "}
-                    {(inspectedTeam.members || []).length} Oyuncu
+                    Kaptan: {inspectedTeam.captainTag} • {(inspectedTeam.members || []).length} Oyuncu
                   </div>
                 </div>
               </div>
@@ -1066,20 +1151,24 @@ export default function App() {
         {/* HOME */}
         {activeTab === "home" && (
           <div className="space-y-6">
-            <section className="bg-gradient-to-r from-[#1A1D24] via-[#221F18] to-[#1A1D24] border border-[#F2A900]/35 rounded-3xl p-7 flex flex-wrap items-center justify-between gap-6">
-              <div className="space-y-2 max-w-xl">
+            <section className="relative overflow-hidden bg-gradient-to-r from-[#1A1D24] via-[#221F18] to-[#1A1D24] border border-[#F2A900]/35 rounded-3xl p-7 flex flex-wrap items-center justify-between gap-6">
+              {homeConfig.heroImageUrl && (
+                <img
+                  src={homeConfig.heroImageUrl}
+                  alt=""
+                  className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none"
+                />
+              )}
+              <div className="relative z-10 space-y-2 max-w-xl">
                 <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#F2A900] bg-[#F2A900]/15 px-3 py-1 rounded-full">
-                  <Sparkles className="w-3.5 h-3.5" /> Konsol Rekabet Merkezi
+                  <Sparkles className="w-3.5 h-3.5" /> {homeConfig.badge}
                 </div>
                 <h1 className="text-3xl md:text-4xl font-black text-white">
-                  PUBG Konsol Topluluğu
+                  {homeConfig.title}
                 </h1>
-                <p className="text-sm text-gray-300">
-                  Takımları incele, kadro ilanlarından oyuncu profillerine gir, özel DM veya
-                  takım sohbetiyle organize ol ve turnuvalara kayıt yaptır.
-                </p>
+                <p className="text-sm text-gray-200">{homeConfig.subtitle}</p>
               </div>
-              <div className="flex flex-wrap gap-3">
+              <div className="relative z-10 flex flex-wrap gap-3">
                 <button
                   onClick={() => setActiveTab("teams")}
                   className={`bg-[#F2A900] text-[#0F1115] font-bold px-5 py-3 rounded-xl text-sm ${btnAnim}`}
@@ -1094,6 +1183,61 @@ export default function App() {
                 </button>
               </div>
             </section>
+
+            {/* Continuous Slideshow */}
+            {homeSlides.length > 0 && activeSlide && (
+              <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#1A1D24] h-72 md:h-96">
+                <img
+                  key={activeSlide.id}
+                  src={activeSlide.imageUrl}
+                  alt={activeSlide.title}
+                  className="w-full h-full object-cover transition-opacity duration-500"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0F1115] via-black/25 to-transparent flex items-end p-6">
+                  <div className="flex items-center justify-between w-full gap-4">
+                    <div>
+                      <div className="text-xs font-bold text-[#F2A900] uppercase">
+                        Öne Çıkan Slayt
+                      </div>
+                      <div className="text-xl md:text-2xl font-black text-white">
+                        {activeSlide.title}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() =>
+                          setSlideIndex(
+                            (prev) => (prev - 1 + homeSlides.length) % homeSlides.length
+                          )
+                        }
+                        className={`p-2 rounded-full bg-black/60 text-white hover:bg-[#F2A900] hover:text-[#0F1115] ${btnAnim}`}
+                      >
+                        <ChevronLeft className="w-5 h-5" />
+                      </button>
+                      <button
+                        onClick={() =>
+                          setSlideIndex((prev) => (prev + 1) % homeSlides.length)
+                        }
+                        className={`p-2 rounded-full bg-black/60 text-white hover:bg-[#F2A900] hover:text-[#0F1115] ${btnAnim}`}
+                      >
+                        <ChevronRight className="w-5 h-5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div className="absolute top-4 right-4 flex gap-1.5">
+                  {homeSlides.map((s, idx) => (
+                    <button
+                      key={s.id}
+                      onClick={() => setSlideIndex(idx)}
+                      className={`h-2 rounded-full transition-all ${
+                        idx === slideIndex ? "w-7 bg-[#F2A900]" : "w-2 bg-white/50"
+                      }`}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
 
             <div className="grid md:grid-cols-3 gap-4">
               <div className="bg-[#1A1D24] border border-white/10 rounded-2xl p-5">
@@ -1532,7 +1676,7 @@ export default function App() {
           </div>
         )}
 
-        {/* SEPARATE CHANNELS: GLOBAL / TEAM / DM */}
+        {/* CHAT WITH CLEAR SENDER IDENTITY */}
         {activeTab === "chat" && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1563,9 +1707,7 @@ export default function App() {
             <div className="grid md:grid-cols-4 gap-4">
               {chatChannel === "dm" && (
                 <div className="bg-[#1A1D24] border border-white/10 rounded-2xl p-3 space-y-1.5">
-                  <div className="text-xs font-bold text-gray-400 px-2 py-1">
-                    Kişiler
-                  </div>
+                  <div className="text-xs font-bold text-gray-400 px-2 py-1">Kişiler</div>
                   {users
                     .filter((u) => u.id !== user?.uid)
                     .sort((a, b) =>
@@ -1598,7 +1740,7 @@ export default function App() {
               <div
                 className={`${
                   chatChannel === "dm" ? "md:col-span-3" : "md:col-span-4"
-                } bg-[#1A1D24] border border-white/10 rounded-2xl flex flex-col h-[480px]`}
+                } bg-[#1A1D24] border border-white/10 rounded-2xl flex flex-col h-[500px]`}
               >
                 <div className="px-4 py-3 border-b border-white/10 text-sm font-bold text-[#F2A900]">
                   {chatChannel === "global" && "Global Kanal (Herkese Açık)"}
@@ -1607,7 +1749,8 @@ export default function App() {
                   {chatChannel === "dm" &&
                     (dmPeerId
                       ? `Özel DM — ${
-                          users.find((u) => u.id === dmPeerId)?.gamerTag || "Oyuncu"
+                          users.find((u) => u.id === dmPeerId)?.gamerTag ||
+                          fallbackTagFromUid(dmPeerId)
                         }`
                       : "Sol listeden bir oyuncu seçin")}
                 </div>
@@ -1620,7 +1763,14 @@ export default function App() {
                     : activeDmThread
                   ).map((m) => {
                     const sender = users.find((u) => u.id === m.senderId);
+                    const senderName =
+                      sender?.gamerTag ||
+                      m.senderTag ||
+                      fallbackTagFromUid(m.senderId || "");
+                    const senderAvatar =
+                      sender?.avatarUrl || m.senderAvatar || makeAvatar(senderName);
                     const isMine = m.senderId === user?.uid;
+
                     return (
                       <div
                         key={m.id}
@@ -1631,12 +1781,13 @@ export default function App() {
                         {!isMine && (
                           <button
                             onClick={() => setInspectedUserId(m.senderId)}
-                            className={btnAnim}
+                            className={`shrink-0 ${btnAnim}`}
+                            title={`${senderName} profilini aç`}
                           >
                             <img
-                              src={sender?.avatarUrl || m.senderAvatar || makeAvatar(m.senderTag)}
-                              alt=""
-                              className="w-8 h-8 rounded-full object-cover"
+                              src={senderAvatar}
+                              alt={senderName}
+                              className="w-9 h-9 rounded-full object-cover border border-[#F2A900]/40"
                             />
                           </button>
                         )}
@@ -1647,12 +1798,25 @@ export default function App() {
                               : "bg-[#0F1115] text-gray-100 border border-white/10"
                           }`}
                         >
-                          {!isMine && (
-                            <div className="text-[11px] font-bold text-[#F2A900] mb-0.5">
-                              {sender?.gamerTag || m.senderTag}
-                            </div>
-                          )}
-                          <div>{m.text}</div>
+                          <div className="flex items-center gap-2 mb-1">
+                            <button
+                              type="button"
+                              onClick={() => setInspectedUserId(m.senderId)}
+                              className={`text-[11px] font-black tracking-wide ${
+                                isMine
+                                  ? "text-[#0F1115] underline"
+                                  : "text-[#F2A900] hover:underline"
+                              }`}
+                            >
+                              {senderName}
+                            </button>
+                            {isMine && (
+                              <span className="text-[10px] bg-black/15 px-1.5 py-0.5 rounded font-bold">
+                                Sen
+                              </span>
+                            )}
+                          </div>
+                          <div className="break-words">{m.text}</div>
                         </div>
                       </div>
                     );
@@ -1782,6 +1946,7 @@ export default function App() {
             </h1>
             <div className="flex flex-wrap gap-2">
               {[
+                { id: "home", label: "Ana Sayfa & Slayt" },
                 { id: "tournaments", label: "Turnuva & Onay" },
                 { id: "news", label: "Haber" },
                 { id: "rules", label: "Kurallar" },
@@ -1802,6 +1967,114 @@ export default function App() {
                 </button>
               ))}
             </div>
+
+            {adminSubTab === "home" && (
+              <div className="grid md:grid-cols-2 gap-5">
+                <form
+                  onSubmit={saveHomeConfig}
+                  className="bg-[#1A1D24] border border-white/10 p-5 rounded-xl space-y-3"
+                >
+                  <h2 className="font-bold text-[#F2A900] flex items-center gap-2">
+                    <Home className="w-4 h-4" /> Ana Sayfa Metin & Görseli
+                  </h2>
+                  <input
+                    className="w-full bg-[#0F1115] border border-white/10 rounded px-3 py-2 text-sm"
+                    placeholder="Üst Rozet"
+                    value={homeBadgeInput}
+                    onChange={(e) => setHomeBadgeInput(e.target.value)}
+                  />
+                  <input
+                    className="w-full bg-[#0F1115] border border-white/10 rounded px-3 py-2 text-sm"
+                    placeholder="Ana Başlık"
+                    value={homeTitleInput}
+                    onChange={(e) => setHomeTitleInput(e.target.value)}
+                  />
+                  <textarea
+                    className="w-full bg-[#0F1115] border border-white/10 rounded px-3 py-2 text-sm"
+                    rows="3"
+                    placeholder="Açıklama Metni"
+                    value={homeSubtitleInput}
+                    onChange={(e) => setHomeSubtitleInput(e.target.value)}
+                  />
+                  <label
+                    className={`flex items-center justify-center gap-2 bg-[#0F1115] border border-dashed border-white/20 rounded px-3 py-2.5 text-sm ${btnAnim}`}
+                  >
+                    <Upload className="w-4 h-4 text-[#F2A900]" />
+                    <span>
+                      {homeHeroImgData ? "Arka Plan Görseli Seçildi" : "Arka Plan Görseli Yükle"}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => handleImagePick(e, setHomeHeroImgData, 680)}
+                    />
+                  </label>
+                  <button
+                    className={`bg-[#F2A900] text-[#0F1115] font-bold px-5 py-2 rounded text-sm ${btnAnim}`}
+                  >
+                    Ana Sayfayı Kaydet
+                  </button>
+                </form>
+
+                <div className="bg-[#1A1D24] border border-white/10 p-5 rounded-xl space-y-4">
+                  <form onSubmit={addHomeSlide} className="space-y-3">
+                    <h2 className="font-bold text-[#F2A900] flex items-center gap-2">
+                      <Images className="w-4 h-4" /> Slayt Görseli Ekle
+                    </h2>
+                    <input
+                      className="w-full bg-[#0F1115] border border-white/10 rounded px-3 py-2 text-sm"
+                      placeholder="Slayt Başlığı"
+                      value={slideTitleInput}
+                      onChange={(e) => setSlideTitleInput(e.target.value)}
+                    />
+                    <label
+                      className={`flex items-center justify-center gap-2 bg-[#0F1115] border border-dashed border-white/20 rounded px-3 py-2.5 text-sm ${btnAnim}`}
+                    >
+                      <Upload className="w-4 h-4 text-[#F2A900]" />
+                      <span>
+                        {slideImgData ? "Slayt Görseli Seçildi" : "Slayt Görseli Seç"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => handleImagePick(e, setSlideImgData, 680)}
+                      />
+                    </label>
+                    <button
+                      className={`bg-[#F2A900] text-[#0F1115] font-bold px-5 py-2 rounded text-sm ${btnAnim}`}
+                    >
+                      + Slayt Ekle
+                    </button>
+                  </form>
+
+                  <div className="space-y-2 max-h-60 overflow-y-auto">
+                    {homeSlides.map((s) => (
+                      <div
+                        key={s.id}
+                        className="flex items-center justify-between bg-[#0F1115] p-2.5 rounded-lg text-sm"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <img
+                            src={s.imageUrl}
+                            alt=""
+                            className="w-14 h-9 rounded object-cover"
+                          />
+                          <span className="font-medium truncate">{s.title}</span>
+                        </div>
+                        <button
+                          onClick={() => deleteDoc(doc(db, "homeSlides", s.id))}
+                          className={`text-red-400 p-1.5 ${btnAnim}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {adminSubTab === "tournaments" && (
               <div className="space-y-4">
@@ -1838,7 +2111,9 @@ export default function App() {
                     className={`md:col-span-2 flex items-center justify-center gap-2 bg-[#0F1115] border border-dashed border-white/20 rounded px-3 py-2.5 text-sm ${btnAnim}`}
                   >
                     <Upload className="w-4 h-4 text-[#F2A900]" />
-                    <span>{tourImgData ? "Turnuva Görseli Seçildi" : "Turnuva Görseli Yükle"}</span>
+                    <span>
+                      {tourImgData ? "Turnuva Görseli Seçildi" : "Turnuva Görseli Yükle"}
+                    </span>
                     <input
                       type="file"
                       accept="image/*"
