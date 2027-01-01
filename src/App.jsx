@@ -30,7 +30,6 @@ import {
   UserCheck,
   Trophy,
   Newspaper,
-  BookOpen,
   Award,
   LogOut,
   User,
@@ -57,6 +56,7 @@ import {
   Heart,
   Eraser,
   UserPlus,
+  ExternalLink,
 } from "lucide-react";
 import { auth, db, ADMIN_EMAIL } from "./firebase";
 
@@ -183,21 +183,6 @@ const DEFAULT_HOME = {
   pinnedNotice: "Yeni sezon kayıtları açık — maç saatlerinden 15 dk önce hazır olun.",
 };
 
-const STATUS_META = {
-  approved: {
-    label: "Onaylandı",
-    cls: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30",
-  },
-  rejected: {
-    label: "Reddedildi",
-    cls: "bg-red-500/15 text-red-300 border-red-400/30",
-  },
-  pending: {
-    label: "Beklemede",
-    cls: "bg-amber-500/15 text-amber-300 border-amber-400/30",
-  },
-};
-
 const SNOWFLAKES = [
   { left: "4%", size: 7, dur: "11s", delay: "0s", op: 0.72 },
   { left: "12%", size: 5, dur: "14s", delay: "-3s", op: 0.5 },
@@ -212,11 +197,12 @@ const SNOWFLAKES = [
   { left: "92%", size: 8, dur: "15.5s", delay: "-3.5s", op: 0.62 },
 ];
 
-const CLEAR_STORAGE_KEY = "pk_cleared_chats_v1";
+const CLEAR_STORAGE_KEY = "pk_cleared_chats_v2";
+const DM_SEEN_KEY = "pk_dm_seen_v1";
 
-function readClearedMap() {
+function readJsonStorage(key) {
   try {
-    const raw = localStorage.getItem(CLEAR_STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
@@ -240,11 +226,9 @@ export default function App() {
   const [teams, setTeams] = useState([]);
   const [tournaments, setTournaments] = useState([]);
   const [registrations, setRegistrations] = useState([]);
-  const [optimisticRegs, setOptimisticRegs] = useState([]);
   const [invites, setInvites] = useState([]);
   const [postApplications, setPostApplications] = useState([]);
   const [news, setNews] = useState([]);
-  const [rules, setRules] = useState([]);
   const [posts, setPosts] = useState([]);
   const [globalMessages, setGlobalMessages] = useState([]);
   const [teamMessages, setTeamMessages] = useState([]);
@@ -253,7 +237,8 @@ export default function App() {
   const [homeSlides, setHomeSlides] = useState([]);
   const [slideIndex, setSlideIndex] = useState(0);
 
-  const [clearedChats, setClearedChats] = useState(() => readClearedMap());
+  const [clearedChats, setClearedChats] = useState(() => readJsonStorage(CLEAR_STORAGE_KEY));
+  const [dmSeenMap, setDmSeenMap] = useState(() => readJsonStorage(DM_SEEN_KEY));
 
   const [activeTab, setActiveTab] = useState("home");
   const [playerSearch, setPlayerSearch] = useState("");
@@ -262,6 +247,7 @@ export default function App() {
   const [selectedNewsId, setSelectedNewsId] = useState(null);
   const [inspectedTournamentId, setInspectedTournamentId] = useState(null);
   const [inspectedTeamId, setInspectedTeamId] = useState(null);
+  const [inspectedUserId, setInspectedUserId] = useState(null);
   const [notice, setNotice] = useState(null);
 
   const [chatChannel, setChatChannel] = useState("global");
@@ -288,13 +274,12 @@ export default function App() {
   const [homeForm, setHomeForm] = useState(DEFAULT_HOME);
   const [homeConfigLoaded, setHomeConfigLoaded] = useState(false);
   const [slideTitleInput, setSlideTitleInput] = useState("");
+  const [slideLinkTab, setSlideLinkTab] = useState("tournaments");
   const [slideImgData, setSlideImgData] = useState("");
 
   const [newsTitle, setNewsTitle] = useState("");
   const [newsBody, setNewsBody] = useState("");
   const [newsImgData, setNewsImgData] = useState("");
-  const [ruleTitle, setRuleTitle] = useState("");
-  const [ruleBody, setRuleBody] = useState("");
   const [tourTitle, setTourTitle] = useState("");
   const [tourDate, setTourDate] = useState("");
   const [tourPrize, setTourPrize] = useState("");
@@ -316,7 +301,6 @@ export default function App() {
     setNewTeamLogoData("");
     setNewTeamBio("");
     setDmPeerId("");
-    setOptimisticRegs([]);
     setDmMessages([]);
     setTeamMessages([]);
   };
@@ -388,21 +372,10 @@ export default function App() {
       safeSub("deletedUsers", setDeletedUsers),
       safeSub("teams", setTeams),
       safeSub("tournaments", setTournaments, (a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
-      safeSub("registrations", (rows) => {
-        setRegistrations(rows);
-        setOptimisticRegs((prev) =>
-          prev.filter(
-            (opt) =>
-              !rows.some(
-                (r) => r.tournamentId === opt.tournamentId && r.teamId === opt.teamId
-              )
-          )
-        );
-      }),
+      safeSub("registrations", setRegistrations, (a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
       safeSub("invites", setInvites, (a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
       safeSub("postApplications", setPostApplications, (a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
       safeSub("news", setNews, (a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
-      safeSub("rules", setRules, byTime),
       safeSub("posts", setPosts, (a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
       safeSub("messages", setGlobalMessages, byTime),
       safeSub("homeSlides", setHomeSlides, byTime),
@@ -495,15 +468,35 @@ export default function App() {
     return () => clearInterval(timer);
   }, [homeSlides.length]);
 
-  const effectiveRegistrations = useMemo(() => {
-    const map = new Map();
-    registrations.forEach((r) => map.set(`${r.tournamentId}__${r.teamId}`, r));
-    optimisticRegs.forEach((r) => {
-      const k = `${r.tournamentId}__${r.teamId}`;
-      if (!map.has(k)) map.set(k, r);
-    });
-    return Array.from(map.values());
-  }, [registrations, optimisticRegs]);
+  // Mark active DM thread as seen
+  useEffect(() => {
+    if (!user || activeTab !== "chat" || chatChannel !== "dm" || !dmPeerId) return;
+    const key = `${user.uid}__${dmThreadKey(user.uid, dmPeerId)}`;
+    const latest = dmMessages
+      .filter((m) => m.threadKey === dmThreadKey(user.uid, dmPeerId))
+      .reduce((max, m) => Math.max(max, m.createdAt || 0), 0);
+    if (!latest) return;
+    if ((dmSeenMap[key] || 0) >= latest) return;
+    const next = { ...dmSeenMap, [key]: latest };
+    setDmSeenMap(next);
+    try {
+      localStorage.setItem(DM_SEEN_KEY, JSON.stringify(next));
+    } catch {}
+  }, [user, activeTab, chatChannel, dmPeerId, dmMessages, dmSeenMap]);
+
+  const unreadDmCount = useMemo(() => {
+    if (!user) return 0;
+    return dmMessages.filter((m) => {
+      if (m.senderId === user.uid) return false;
+      const key = `${user.uid}__${m.threadKey || ""}`;
+      return (m.createdAt || 0) > (dmSeenMap[key] || 0);
+    }).length;
+  }, [user, dmMessages, dmSeenMap]);
+
+  const pendingRegistrations = useMemo(
+    () => registrations.filter((r) => (r.status || "pending") === "pending"),
+    [registrations]
+  );
 
   const myFriends = useMemo(
     () => (Array.isArray(currentProfile?.friends) ? currentProfile.friends : []),
@@ -547,6 +540,11 @@ export default function App() {
   const inspectedTeam = useMemo(
     () => teams.find((t) => t.id === inspectedTeamId) || null,
     [teams, inspectedTeamId]
+  );
+
+  const inspectedUser = useMemo(
+    () => users.find((u) => u.id === inspectedUserId) || null,
+    [users, inspectedUserId]
   );
 
   const dmPeerProfile = useMemo(
@@ -602,6 +600,7 @@ export default function App() {
 
   const openDmWith = (targetUid) => {
     if (!targetUid || targetUid === user?.uid) return;
+    setInspectedUserId(null);
     setDmPeerId(targetUid);
     setChatChannel("dm");
     setActiveTab("chat");
@@ -616,7 +615,7 @@ export default function App() {
 
   const clearMyChatScreen = () => {
     if (!currentClearKey) return;
-    const cutoff = Date.now();
+    const cutoff = Date.now() + 1000;
     const next = { ...clearedChats, [currentClearKey]: cutoff };
     setClearedChats(next);
     try {
@@ -633,7 +632,11 @@ export default function App() {
         ? teamMessages
         : dmMessages.filter((m) => m.threadKey === dmThreadKey(user?.uid || "", dmPeerId || ""));
     const cutoff = Number(clearedChats[currentClearKey] || 0);
-    return cutoff ? raw.filter((m) => (m.createdAt || 0) > cutoff) : raw;
+    if (!cutoff) return raw;
+    return raw.filter((m) => {
+      const ts = Number(m.createdAt || 0);
+      return ts === 0 || ts > cutoff;
+    });
   }, [chatChannel, globalMessages, teamMessages, dmMessages, user, dmPeerId, clearedChats, currentClearKey]);
 
   useEffect(() => {
@@ -713,9 +716,6 @@ export default function App() {
   const decidePostApplication = async (app, approve) => {
     if (!user || !isCaptain || !myTeam) return;
     try {
-      await updateDoc(doc(db, "postApplications", app.id), {
-        status: approve ? "approved" : "rejected",
-      });
       if (approve) {
         const applicantSnap = await getDoc(doc(db, "users", app.applicantId)).catch(() => null);
         const prevTeamId = applicantSnap?.data()?.teamId;
@@ -736,6 +736,7 @@ export default function App() {
       } else {
         notify("Başvuru reddedildi.");
       }
+      await deleteDoc(doc(db, "postApplications", app.id));
     } catch (err) {
       notify(`İşlem başarısız (${err.code || "hata"})`, "err");
     }
@@ -744,9 +745,6 @@ export default function App() {
   const respondInvite = async (inv, accept) => {
     if (!user) return;
     try {
-      await updateDoc(doc(db, "invites", inv.id), {
-        status: accept ? "accepted" : "declined",
-      });
       if (accept && !myTeam) {
         await updateDoc(doc(db, "teams", inv.teamId), {
           members: arrayUnion(user.uid),
@@ -757,6 +755,7 @@ export default function App() {
       } else {
         notify(accept ? "Zaten bir takımdasınız." : "Davet reddedildi.", accept ? "err" : "ok");
       }
+      await deleteDoc(doc(db, "invites", inv.id));
     } catch (err) {
       notify(`İşlem başarısız (${err.code || "hata"})`, "err");
     }
@@ -952,35 +951,34 @@ export default function App() {
 
   const registerForTournament = async (tour) => {
     if (!user || !myTeam || !isCaptain) return notify("Sadece kaptanlar kayıt olabilir.", "err");
-    const exists = effectiveRegistrations.find(
-      (r) => r.tournamentId === tour.id && r.teamId === myTeam.id
+    const exists = registrations.find(
+      (r) => r.tournamentId === tour.id && r.teamId === myTeam.id && r.status === "pending"
     );
-    if (exists) return notify("Zaten başvurdunuz.", "err");
-    const tempId = `opt_${tour.id}_${myTeam.id}`;
-    const payload = {
-      tournamentId: tour.id,
-      tournamentTitle: tour.title,
-      teamId: myTeam.id,
-      teamName: myTeam.name,
-      captainId: user.uid,
-      captainTag: currentProfile?.gamerTag || fallbackTagFromUid(user.uid),
-      status: "pending",
-      createdAt: Date.now(),
-    };
-    setOptimisticRegs((prev) => [...prev, { id: tempId, ...payload }]);
+    if (exists) return notify("Zaten bekleyen başvurunuz var.", "err");
     try {
-      await addDoc(collection(db, "registrations"), payload);
+      await addDoc(collection(db, "registrations"), {
+        tournamentId: tour.id,
+        tournamentTitle: tour.title,
+        teamId: myTeam.id,
+        teamName: myTeam.name,
+        captainId: user.uid,
+        captainTag: currentProfile?.gamerTag || fallbackTagFromUid(user.uid),
+        status: "pending",
+        createdAt: Date.now(),
+      });
       notify("Başvuru gönderildi!");
     } catch (err) {
-      setOptimisticRegs((prev) => prev.filter((r) => r.id !== tempId));
       notify(`Başvuru hatası (${err.code || "hata"})`, "err");
     }
   };
 
-  const setRegistrationStatus = async (regId, status) => {
-    setRegistrations((prev) => prev.map((r) => (r.id === regId ? { ...r, status } : r)));
-    await updateDoc(doc(db, "registrations", regId), { status });
-    notify(status === "approved" ? "Takım onaylandı." : "Takım reddedildi.");
+  const decideTournamentRegistration = async (regId, approve) => {
+    try {
+      await deleteDoc(doc(db, "registrations", regId));
+      notify(approve ? "Takım onaylandı ve başvuru kapatıldı." : "Başvuru reddedildi.");
+    } catch (err) {
+      notify(`İşlem başarısız (${err.code || "hata"})`, "err");
+    }
   };
 
   const deleteTournament = async (tourId) => {
@@ -1069,7 +1067,7 @@ export default function App() {
       setChatText("");
     } catch (err) {
       notify(
-        `Mesaj gönderilemedi (${err.code || "permission-denied"}) — Firestore Rules'ta messages/teamMessages/dms kontrol et`,
+        `Mesaj gönderilemedi (${err.code || "permission-denied"})`,
         "err"
       );
     }
@@ -1124,9 +1122,10 @@ export default function App() {
     { id: "market", label: "İlanlar", icon: Search },
     { id: "tournaments", label: "Turnuvalar", icon: Trophy },
     { id: "news", label: "Haberler", icon: Newspaper },
-    { id: "chat", label: "Sohbet", icon: MessageSquare },
-    { id: "rules", label: "Kurallar", icon: BookOpen },
+    { id: "chat", label: "Sohbet", icon: MessageSquare, badge: unreadDmCount },
   ];
+
+  const activeSlide = homeSlides[slideIndex] || null;
 
   return (
     <div className="min-h-screen bg-[#070B12] text-slate-100 relative overflow-x-hidden">
@@ -1149,7 +1148,6 @@ export default function App() {
         }
       `}</style>
 
-      {/* Kalıcı kış kar efekti */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden z-40" aria-hidden="true">
         {SNOWFLAKES.map((f, idx) => (
           <span
@@ -1208,6 +1206,11 @@ export default function App() {
                 >
                   <Icon className="w-3.5 h-3.5" />
                   {item.label}
+                  {item.badge > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-bold">
+                      +{item.badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1236,7 +1239,7 @@ export default function App() {
                   {currentProfile?.gamerTag || fallbackTagFromUid(user.uid)}
                   {(myInvites.length + myTeamApplications.length) > 0 && (
                     <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-bold">
-                      {myInvites.length + myTeamApplications.length}
+                      +{myInvites.length + myTeamApplications.length}
                     </span>
                   )}
                 </button>
@@ -1318,7 +1321,7 @@ export default function App() {
               </div>
             </section>
 
-            {homeSlides.length > 0 && (
+            {activeSlide && (
               <section className="rounded-2xl border border-slate-800 bg-[#0E1525] p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-amber-300">{homeConfig.slidesEyebrow}</span>
@@ -1331,10 +1334,16 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-                <div className="relative h-64 md:h-80 rounded-xl overflow-hidden border border-slate-800">
-                  <img src={homeSlides[slideIndex]?.imageUrl} alt="" className="w-full h-full object-cover" />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-4">
-                    <p className="font-semibold text-sm">{homeSlides[slideIndex]?.title}</p>
+                <div
+                  onClick={() => setActiveTab(activeSlide.linkTab || "tournaments")}
+                  className={`relative h-64 md:h-80 rounded-xl overflow-hidden border border-slate-800 ${btnAnim}`}
+                >
+                  <img src={activeSlide.imageUrl} alt="" className="w-full h-full object-cover" />
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-4 flex items-end justify-between gap-2">
+                    <p className="font-semibold text-sm">{activeSlide.title}</p>
+                    <span className="text-xs px-2.5 py-1 rounded-lg bg-amber-400/20 border border-amber-400/40 text-amber-200 flex items-center gap-1">
+                      <ExternalLink className="w-3.5 h-3.5" /> Git
+                    </span>
                   </div>
                 </div>
               </section>
@@ -1356,17 +1365,23 @@ export default function App() {
               {filteredPlayers.map((u) => {
                 const tag = u.gamerTag || fallbackTagFromUid(u.id);
                 const isFriend = myFriends.includes(u.id);
+                const uTeam = teams.find((t) => t.members?.includes(u.id));
                 return (
                   <div key={u.id} className="bg-[#0E1525] border border-slate-800 rounded-2xl p-4 space-y-3">
-                    <div className="flex items-center gap-3">
+                    <div onClick={() => setInspectedUserId(u.id)} className={`flex items-center gap-3 ${btnAnim}`}>
                       <img src={u.avatarUrl || makeAvatar(tag)} alt="" className="w-11 h-11 rounded-xl object-cover" />
                       <div className="min-w-0">
                         <p className="font-bold text-sm truncate">{tag}</p>
-                        <p className="text-xs text-slate-400">{u.platform || "PS5"}</p>
+                        <p className="text-xs text-slate-400">
+                          {u.platform || "PS5"}{uTeam ? ` · ${uTeam.name}` : ""}
+                        </p>
                       </div>
                     </div>
                     {user && u.id !== user.uid && (
                       <div className="flex flex-wrap gap-1.5">
+                        <button onClick={() => setInspectedUserId(u.id)} className={`px-2.5 py-1 rounded-lg text-xs border border-slate-700 bg-slate-900 ${btnAnim}`}>
+                          Profil
+                        </button>
                         <button onClick={() => toggleFriend(u.id)} className={`px-2.5 py-1 rounded-lg text-xs border border-slate-700 bg-slate-900 flex items-center gap-1 ${btnAnim}`}>
                           <Heart className={`w-3.5 h-3.5 ${isFriend ? "text-rose-400 fill-rose-400" : ""}`} />
                           {isFriend ? "Arkadaş" : "Ekle"}
@@ -1461,11 +1476,13 @@ export default function App() {
 
             {isCaptain && myTeamApplications.length > 0 && (
               <div className="space-y-2">
-                <h3 className="text-xs font-bold text-amber-300">İlan Başvuruları</h3>
+                <h3 className="text-xs font-bold text-amber-300">Bekleyen İlan Başvuruları</h3>
                 {myTeamApplications.map((app) => (
                   <div key={app.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 border border-amber-400/30 rounded-xl px-3.5 py-2.5 text-xs">
                     <div>
-                      <span className="font-bold text-white">{app.applicantTag}</span>
+                      <button onClick={() => setInspectedUserId(app.applicantId)} className="font-bold text-white hover:text-amber-300">
+                        {app.applicantTag}
+                      </button>
                       <span className="text-slate-400"> · {app.postTitle}</span>
                     </div>
                     <div className="flex gap-1.5">
@@ -1485,10 +1502,10 @@ export default function App() {
                 const tag = mem?.gamerTag || fallbackTagFromUid(mid);
                 return (
                   <div key={mid} className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs">
-                    <span className="flex items-center gap-1.5">
+                    <button onClick={() => setInspectedUserId(mid)} className="flex items-center gap-1.5 hover:text-amber-300">
                       {mid === myTeam.captainId && <Crown className="w-3.5 h-3.5 text-amber-400" />}
                       {tag}
-                    </span>
+                    </button>
                     {isCaptain && mid !== user?.uid && (
                       <button onClick={() => kickMember(mid)} className={`text-red-300 flex items-center gap-1 ${btnAnim}`}>
                         <UserMinus className="w-3.5 h-3.5" /> Çıkar
@@ -1573,8 +1590,10 @@ export default function App() {
                 const isLfp = (post.type || "lft").toLowerCase() === "lfp";
                 const postTeam = post.teamId ? teams.find((t) => t.id === post.teamId) : null;
                 const alreadyInPostTeam = !!(postTeam && user && postTeam.members?.includes(user.uid));
-                const existingApp = user
-                  ? postApplications.find((a) => a.postId === post.id && a.applicantId === user.uid)
+                const existingPendingApp = user
+                  ? postApplications.find(
+                      (a) => a.postId === post.id && a.applicantId === user.uid && a.status === "pending"
+                    )
                   : null;
 
                 return (
@@ -1592,7 +1611,9 @@ export default function App() {
                           </span>
                         )}
                       </div>
-                      <span className="text-xs text-slate-400">{post.authorTag}</span>
+                      <button onClick={() => setInspectedUserId(post.authorId)} className="text-xs text-slate-400 hover:text-amber-300">
+                        {post.authorTag}
+                      </button>
                     </div>
                     <p className="text-xs text-slate-300">{post.desc}</p>
 
@@ -1608,21 +1629,15 @@ export default function App() {
 
                       {isLfp && user && post.authorId !== user.uid && !alreadyInPostTeam && (
                         <button
-                          disabled={existingApp?.status === "pending"}
+                          disabled={!!existingPendingApp}
                           onClick={() => applyToLfpPost(post)}
                           className={`px-2.5 py-1 rounded-lg text-xs border ${
-                            existingApp?.status === "approved"
-                              ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
-                              : existingApp?.status === "pending"
+                            existingPendingApp
                               ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
                               : "border-emerald-400/40 bg-emerald-500/20 text-emerald-200"
                           } ${btnAnim}`}
                         >
-                          {existingApp?.status === "approved"
-                            ? "Takımdasın"
-                            : existingApp?.status === "pending"
-                            ? "Başvuruldu"
-                            : "Takıma Başvur"}
+                          {existingPendingApp ? "Başvuruldu" : "Takıma Başvur"}
                         </button>
                       )}
 
@@ -1656,23 +1671,25 @@ export default function App() {
         {activeTab === "tournaments" && (
           <div className="grid sm:grid-cols-2 gap-4">
             {tournaments.map((t) => {
-              const myReg = myTeam ? effectiveRegistrations.find((r) => r.tournamentId === t.id && r.teamId === myTeam.id) : null;
+              const pendingReg = myTeam
+                ? registrations.find((r) => r.tournamentId === t.id && r.teamId === myTeam.id && r.status === "pending")
+                : null;
               return (
                 <div key={t.id} className="bg-[#0E1525] border border-slate-800 rounded-2xl overflow-hidden">
                   {t.imageUrl && <img src={t.imageUrl} alt="" className="w-full h-40 object-cover" />}
                   <div className="p-4 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <h3 className="font-bold">{t.title}</h3>
-                      {myReg && (
-                        <span className={`text-[11px] px-2 py-0.5 rounded-full border ${STATUS_META[myReg.status]?.cls || STATUS_META.pending.cls}`}>
-                          {STATUS_META[myReg.status]?.label || "Beklemede"}
+                      {pendingReg && (
+                        <span className="text-[11px] px-2 py-0.5 rounded-full border bg-amber-500/15 text-amber-300 border-amber-400/30">
+                          Beklemede
                         </span>
                       )}
                     </div>
                     <p className="text-xs text-slate-400">{t.date} · {t.prize}</p>
                     <div className="flex gap-2">
                       <button onClick={() => setInspectedTournamentId(t.id)} className={`px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs ${btnAnim}`}>Detay</button>
-                      {isCaptain && !myReg && (
+                      {isCaptain && !pendingReg && (
                         <button onClick={() => registerForTournament(t)} className={`px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>Başvur</button>
                       )}
                     </div>
@@ -1687,22 +1704,11 @@ export default function App() {
           <div className="grid sm:grid-cols-2 gap-4">
             {news.map((n) => (
               <div key={n.id} onClick={() => setSelectedNewsId(n.id)} className={`bg-[#0E1525] border border-slate-800 rounded-2xl overflow-hidden ${btnAnim}`}>
-                {n.imageUrl && <img src={n.imageUrl} alt="" className="w-full h-40 object-cover" />}
+                {n.imageUrl && <img src={n.imageUrl} alt="" className="w-full h-44 object-cover" />}
                 <div className="p-4 space-y-1">
                   <h3 className="font-bold text-sm">{n.title}</h3>
                   <p className="text-xs text-slate-300 line-clamp-2">{n.body}</p>
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {activeTab === "rules" && (
-          <div className="space-y-2.5">
-            {rules.map((r) => (
-              <div key={r.id} className="bg-[#0E1525] border border-slate-800 rounded-2xl p-4 space-y-1">
-                <h3 className="font-bold text-sm text-amber-300">{r.title}</h3>
-                <p className="text-xs text-slate-300 whitespace-pre-line">{r.body}</p>
               </div>
             ))}
           </div>
@@ -1715,10 +1721,23 @@ export default function App() {
                 {[
                   { id: "global", label: "Genel" },
                   { id: "team", label: "Takım" },
-                  { id: "dm", label: "Özel DM" },
+                  { id: "dm", label: "Özel DM", badge: unreadDmCount },
                 ].map((ch) => (
-                  <button key={ch.id} onClick={() => setChatChannel(ch.id)} className={`px-3 py-1.5 rounded-xl text-xs border ${chatChannel === ch.id ? "bg-amber-400/20 border-amber-400/40 text-amber-300 font-semibold" : "bg-slate-900 border-slate-800 text-slate-300"} ${btnAnim}`}>
+                  <button
+                    key={ch.id}
+                    onClick={() => setChatChannel(ch.id)}
+                    className={`flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs border ${
+                      chatChannel === ch.id
+                        ? "bg-amber-400/20 border-amber-400/40 text-amber-300 font-semibold"
+                        : "bg-slate-900 border-slate-800 text-slate-300"
+                    } ${btnAnim}`}
+                  >
                     {ch.label}
+                    {ch.badge > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-bold">
+                        +{ch.badge}
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>
@@ -1735,9 +1754,18 @@ export default function App() {
                     )}
                     <select value={dmPeerId} onChange={(e) => setDmPeerId(e.target.value)} className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs">
                       <option value="">Kişi seçin...</option>
-                      {users.filter((u) => u.id !== user?.uid && !u.banned).map((u) => (
-                        <option key={u.id} value={u.id}>{u.gamerTag || fallbackTagFromUid(u.id)}</option>
-                      ))}
+                      {users.filter((u) => u.id !== user?.uid && !u.banned).map((u) => {
+                        const peerUnread = dmMessages.filter(
+                          (m) =>
+                            m.senderId === u.id &&
+                            (m.createdAt || 0) > (dmSeenMap[`${user?.uid}__${dmThreadKey(user?.uid || "", u.id)}`] || 0)
+                        ).length;
+                        return (
+                          <option key={u.id} value={u.id}>
+                            {u.gamerTag || fallbackTagFromUid(u.id)}{peerUnread > 0 ? ` (+${peerUnread})` : ""}
+                          </option>
+                        );
+                      })}
                     </select>
                   </div>
                 )}
@@ -1772,9 +1800,10 @@ export default function App() {
                     >
                       {!isMine && (
                         <img
+                          onClick={() => setInspectedUserId(m.senderId)}
                           src={m.senderAvatar || makeAvatar(m.senderTag)}
                           alt=""
-                          className="w-8 h-8 rounded-full object-cover shrink-0 border border-slate-700"
+                          className={`w-8 h-8 rounded-full object-cover shrink-0 border border-slate-700 ${btnAnim}`}
                         />
                       )}
                       <div
@@ -1785,7 +1814,13 @@ export default function App() {
                         }`}
                       >
                         {!isMine && (
-                          <p className="text-[11px] font-semibold text-amber-300 mb-0.5">{m.senderTag}</p>
+                          <button
+                            type="button"
+                            onClick={() => setInspectedUserId(m.senderId)}
+                            className="block text-[11px] font-semibold text-amber-300 mb-0.5 hover:underline"
+                          >
+                            {m.senderTag}
+                          </button>
                         )}
                         <p className="text-sm leading-relaxed break-words">{m.text}</p>
                         {m.createdAt && (
@@ -1899,7 +1934,6 @@ export default function App() {
                 { id: "home", label: "Ana Sayfa" },
                 { id: "slides", label: "Slaytlar" },
                 { id: "news", label: "Haberler" },
-                { id: "rules", label: "Kurallar" },
                 { id: "tournaments", label: "Turnuvalar" },
                 { id: "regs", label: "Başvurular" },
                 { id: "users", label: "Kullanıcılar" },
@@ -1942,14 +1976,25 @@ export default function App() {
                   onSubmit={async (e) => {
                     e.preventDefault();
                     if (!slideImgData) return notify("Görsel seçin.", "err");
-                    await addDoc(collection(db, "homeSlides"), { title: slideTitleInput || "Vitrin", imageUrl: slideImgData, createdAt: Date.now() });
+                    await addDoc(collection(db, "homeSlides"), {
+                      title: slideTitleInput || "Vitrin",
+                      linkTab: slideLinkTab || "tournaments",
+                      imageUrl: slideImgData,
+                      createdAt: Date.now(),
+                    });
                     setSlideTitleInput("");
                     setSlideImgData("");
                     notify("Slayt eklendi.");
                   }}
                   className="flex flex-wrap gap-2"
                 >
-                  <input value={slideTitleInput} onChange={(e) => setSlideTitleInput(e.target.value)} placeholder="Slayt başlığı" className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm flex-1" />
+                  <input value={slideTitleInput} onChange={(e) => setSlideTitleInput(e.target.value)} placeholder="Slayt başlığı" className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm flex-1 min-w-[180px]" />
+                  <select value={slideLinkTab} onChange={(e) => setSlideLinkTab(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs">
+                    <option value="tournaments">Turnuvalar</option>
+                    <option value="teams">Takımlar</option>
+                    <option value="market">İlanlar</option>
+                    <option value="news">Haberler</option>
+                  </select>
                   <label className={`px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer ${btnAnim}`}>
                     Görsel
                     <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImagePick(e, setSlideImgData, 760)} />
@@ -1960,7 +2005,7 @@ export default function App() {
                   <div key={s.id} className="flex items-center justify-between bg-slate-950 p-2.5 rounded-xl text-xs">
                     <div className="flex items-center gap-2.5">
                       {s.imageUrl && <img src={s.imageUrl} alt="" className="w-12 h-8 rounded object-cover" />}
-                      <span>{s.title}</span>
+                      <span>{s.title} <span className="text-slate-400">({s.linkTab || "tournaments"})</span></span>
                     </div>
                     <button onClick={() => deleteDoc(doc(db, "homeSlides", s.id))} className="text-red-300"><Trash2 className="w-4 h-4" /></button>
                   </div>
@@ -1974,7 +2019,12 @@ export default function App() {
                   onSubmit={async (e) => {
                     e.preventDefault();
                     if (!newsTitle.trim()) return;
-                    await addDoc(collection(db, "news"), { title: newsTitle.trim(), body: newsBody.trim(), imageUrl: newsImgData, createdAt: Date.now() });
+                    await addDoc(collection(db, "news"), {
+                      title: newsTitle.trim(),
+                      body: newsBody.trim(),
+                      imageUrl: newsImgData,
+                      createdAt: Date.now(),
+                    });
                     setNewsTitle(""); setNewsBody(""); setNewsImgData("");
                     notify("Haber eklendi.");
                   }}
@@ -1982,9 +2032,10 @@ export default function App() {
                 >
                   <input value={newsTitle} onChange={(e) => setNewsTitle(e.target.value)} placeholder="Haber başlığı" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
                   <textarea value={newsBody} onChange={(e) => setNewsBody(e.target.value)} placeholder="İçerik" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
+                  {newsImgData && <img src={newsImgData} alt="" className="w-36 h-24 rounded-xl object-cover border border-slate-700" />}
                   <div className="flex gap-2">
-                    <label className={`px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer ${btnAnim}`}>
-                      Görsel
+                    <label className={`px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer flex items-center gap-1 ${btnAnim}`}>
+                      <Upload className="w-3.5 h-3.5" /> Görsel Ekle
                       <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImagePick(e, setNewsImgData, 680)} />
                     </label>
                     <button className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>Yayınla</button>
@@ -1992,33 +2043,11 @@ export default function App() {
                 </form>
                 {news.map((n) => (
                   <div key={n.id} className="flex items-center justify-between bg-slate-950 p-3 rounded-xl text-xs">
-                    <span>{n.title}</span>
+                    <div className="flex items-center gap-2.5">
+                      {n.imageUrl && <img src={n.imageUrl} alt="" className="w-12 h-8 rounded object-cover" />}
+                      <span>{n.title}</span>
+                    </div>
                     <button onClick={() => deleteNews(n.id)} className="text-red-300"><Trash2 className="w-4 h-4" /></button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {adminSubTab === "rules" && (
-              <div className="space-y-3">
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (!ruleTitle.trim()) return;
-                    await addDoc(collection(db, "rules"), { title: ruleTitle.trim(), body: ruleBody.trim(), createdAt: Date.now() });
-                    setRuleTitle(""); setRuleBody("");
-                    notify("Kural eklendi.");
-                  }}
-                  className="space-y-2"
-                >
-                  <input value={ruleTitle} onChange={(e) => setRuleTitle(e.target.value)} placeholder="Kural başlığı" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
-                  <textarea value={ruleBody} onChange={(e) => setRuleBody(e.target.value)} placeholder="Kural metni" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
-                  <button className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>Ekle</button>
-                </form>
-                {rules.map((r) => (
-                  <div key={r.id} className="flex items-center justify-between bg-slate-950 p-3 rounded-xl text-xs">
-                    <span>{r.title}</span>
-                    <button onClick={() => deleteDoc(doc(db, "rules", r.id))} className="text-red-300"><Trash2 className="w-4 h-4" /></button>
                   </div>
                 ))}
               </div>
@@ -2064,15 +2093,19 @@ export default function App() {
 
             {adminSubTab === "regs" && (
               <div className="space-y-2">
-                {registrations.map((r) => (
-                  <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3 rounded-xl text-xs">
-                    <span><b>{r.teamName}</b> · {r.tournamentTitle} ({r.status})</span>
-                    <div className="flex gap-1.5">
-                      <button onClick={() => setRegistrationStatus(r.id, "approved")} className="px-2.5 py-1 rounded bg-emerald-600 text-white flex items-center gap-1"><CheckCircle className="w-3.5 h-3.5" /> Onayla</button>
-                      <button onClick={() => setRegistrationStatus(r.id, "rejected")} className="px-2.5 py-1 rounded bg-red-600 text-white flex items-center gap-1"><XCircle className="w-3.5 h-3.5" /> Reddet</button>
+                {pendingRegistrations.length === 0 ? (
+                  <p className="text-xs text-slate-400">Bekleyen başvuru yok.</p>
+                ) : (
+                  pendingRegistrations.map((r) => (
+                    <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3 rounded-xl text-xs">
+                      <span><b>{r.teamName}</b> · {r.tournamentTitle}</span>
+                      <div className="flex gap-1.5">
+                        <button onClick={() => decideTournamentRegistration(r.id, true)} className="px-2.5 py-1 rounded bg-emerald-600 text-white flex items-center gap-1"><CheckCircle className="w-3.5 h-3.5" /> Onayla</button>
+                        <button onClick={() => decideTournamentRegistration(r.id, false)} className="px-2.5 py-1 rounded bg-red-600 text-white flex items-center gap-1"><XCircle className="w-3.5 h-3.5" /> Reddet</button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             )}
 
@@ -2091,6 +2124,60 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {inspectedUser && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setInspectedUserId(null)}>
+          <div className="bg-[#0E1525] border border-slate-700 rounded-2xl max-w-md w-full overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            {inspectedUser.bannerUrl && <img src={inspectedUser.bannerUrl} alt="" className="w-full h-28 object-cover" />}
+            <div className="p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <img src={inspectedUser.avatarUrl || makeAvatar(inspectedUser.gamerTag)} alt="" className="w-12 h-12 rounded-xl object-cover" />
+                  <div>
+                    <h3 className="font-bold text-base">{inspectedUser.gamerTag || fallbackTagFromUid(inspectedUser.id)}</h3>
+                    <p className="text-xs text-slate-400">{inspectedUser.platform || "PS5"}</p>
+                  </div>
+                </div>
+                <button onClick={() => setInspectedUserId(null)}><X className="w-5 h-5" /></button>
+              </div>
+              {inspectedUser.bio && <p className="text-xs text-slate-300">{inspectedUser.bio}</p>}
+              {(() => {
+                const uTeam = teams.find((t) => t.members?.includes(inspectedUser.id));
+                return uTeam ? (
+                  <div className="flex items-center gap-2.5 bg-slate-950 border border-slate-800 rounded-xl p-3">
+                    <img src={uTeam.logoUrl || makeAvatar(uTeam.name)} alt="" className="w-9 h-9 rounded-lg object-cover" />
+                    <div>
+                      <p className="text-[10px] text-slate-400">Takım</p>
+                      <p className="text-xs font-bold text-amber-300">{uTeam.name}</p>
+                    </div>
+                  </div>
+                ) : null;
+              })()}
+              {normalizeAwards(inspectedUser.awards).length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {normalizeAwards(inspectedUser.awards).map((a) => (
+                    <span key={a.id} className="text-xs px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-amber-200">
+                      {a.title}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {user && inspectedUser.id !== user.uid && (
+                <div className="flex gap-2">
+                  <button onClick={() => openDmWith(inspectedUser.id)} className={`flex-1 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>
+                    DM Gönder
+                  </button>
+                  {isCaptain && (
+                    <button onClick={() => invitePlayerToTeam(inspectedUser.id, inspectedUser.gamerTag)} className={`px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs ${btnAnim}`}>
+                      Davet Et
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {selectedNews && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setSelectedNewsId(null)}>
@@ -2136,9 +2223,9 @@ export default function App() {
             <p className="text-xs text-slate-300">{inspectedTeam.bio}</p>
             <div className="space-y-1">
               {(inspectedTeam.members || []).map((mid) => (
-                <div key={mid} className="text-xs text-slate-200 bg-slate-950 px-3 py-1.5 rounded-lg">
+                <button key={mid} onClick={() => { setInspectedTeamId(null); setInspectedUserId(mid); }} className="w-full text-left text-xs text-slate-200 bg-slate-950 hover:text-amber-300 px-3 py-1.5 rounded-lg">
                   {users.find((u) => u.id === mid)?.gamerTag || fallbackTagFromUid(mid)}
-                </div>
+                </button>
               ))}
             </div>
           </div>
