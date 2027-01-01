@@ -216,6 +216,12 @@ function readJsonStorage(key) {
   }
 }
 
+const isRegistrationClosed = (tour) =>
+  !tour ||
+  tour.status === "finished" ||
+  tour.registrationClosed === true ||
+  (tour.mode || "registration") === "matchday";
+
 const sortStandings = (rows = []) =>
   [...rows].sort((a, b) => {
     const pDiff = Number(b.points || 0) - Number(a.points || 0);
@@ -224,6 +230,9 @@ const sortStandings = (rows = []) =>
     if (kDiff !== 0) return kDiff;
     return String(a.teamName || "").localeCompare(String(b.teamName || ""), "tr");
   });
+
+const safeLogoForResult = (logo = "") =>
+  typeof logo === "string" && logo.length <= 45000 ? logo : "";
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -269,6 +278,7 @@ export default function App() {
   // Admin tournament scoring modal state
   const [scoringTournamentId, setScoringTournamentId] = useState(null);
   const [scoreDrafts, setScoreDrafts] = useState({});
+  const [savingResults, setSavingResults] = useState(false);
 
   const [chatChannel, setChatChannel] = useState("dm");
   const [dmPeerId, setDmPeerId] = useState("");
@@ -322,12 +332,13 @@ export default function App() {
     rules: "",
     imageUrl: "",
     mode: "registration",
+    registrationClosed: false,
     matchDayInfo: "",
   });
 
   const notify = (msg, type = "ok") => {
     setNotice({ msg, type });
-    setTimeout(() => setNotice(null), 3800);
+    setTimeout(() => setNotice(null), 4200);
   };
 
   const resetLocalState = () => {
@@ -422,7 +433,9 @@ export default function App() {
             const merged = {
               ...DEFAULT_HOME,
               ...raw,
-              siteName: raw.siteName || `${raw.brandTitle || DEFAULT_HOME.brandTitle} ${raw.brandAccent || DEFAULT_HOME.brandAccent}`.trim(),
+              siteName:
+                raw.siteName ||
+                `${raw.brandTitle || DEFAULT_HOME.brandTitle} ${raw.brandAccent || DEFAULT_HOME.brandAccent}`.trim(),
             };
             setHomeConfig(merged);
             if (!homeConfigLoaded) {
@@ -707,6 +720,7 @@ export default function App() {
     const existingResults = Array.isArray(tour.results) ? tour.results : [];
     const drafts = {};
     for (const tm of approved) {
+      if (!tm?.teamId) continue;
       const prev = existingResults.find((r) => r.teamId === tm.teamId);
       drafts[tm.teamId] = {
         points: prev ? String(prev.points ?? 0) : "0",
@@ -719,36 +733,53 @@ export default function App() {
 
   const confirmTournamentResults = async (e) => {
     e.preventDefault();
-    if (!isAdmin || !scoringTournament) return;
+    if (!isAdmin || !scoringTournament || savingResults) return;
     const approved = Array.isArray(scoringTournament.approvedTeams)
       ? scoringTournament.approvedTeams
       : [];
+
     const results = sortStandings(
-      approved.map((tm) => {
-        const draft = scoreDrafts[tm.teamId] || { points: 0, kills: 0 };
-        return {
-          teamId: tm.teamId,
-          teamName: tm.teamName,
-          teamLogo: tm.teamLogo || "",
-          points: Math.max(0, Number(draft.points) || 0),
-          kills: Math.max(0, Number(draft.kills) || 0),
-        };
-      })
+      approved
+        .filter((tm) => tm?.teamId)
+        .map((tm) => {
+          const draft = scoreDrafts[tm.teamId] || { points: 0, kills: 0 };
+          const parsedPoints = Number(draft.points);
+          const parsedKills = Number(draft.kills);
+          return {
+            teamId: String(tm.teamId),
+            teamName: String(tm.teamName || "Takım"),
+            teamLogo: safeLogoForResult(tm.teamLogo),
+            points: Number.isFinite(parsedPoints) && parsedPoints >= 0 ? Math.floor(parsedPoints) : 0,
+            kills: Number.isFinite(parsedKills) && parsedKills >= 0 ? Math.floor(parsedKills) : 0,
+          };
+        })
     );
 
+    setSavingResults(true);
     try {
-      await updateDoc(doc(db, "tournaments", scoringTournament.id), {
-        status: "finished",
-        mode: "matchday",
-        results,
-        finishedAt: Date.now(),
-      });
+      await setDoc(
+        doc(db, "tournaments", scoringTournament.id),
+        {
+          status: "finished",
+          mode: "matchday",
+          registrationClosed: true,
+          results,
+          finishedAt: Date.now(),
+        },
+        { merge: true }
+      );
+      const finishedId = scoringTournament.id;
       setScoringTournamentId(null);
-      setInspectedTournamentId(scoringTournament.id);
+      setInspectedTournamentId(finishedId);
       setActiveTab("tournamentDetail");
       notify("Turnuva tamamlandı ve sonuçlar yayınlandı!");
     } catch (err) {
-      notify(`Sonuçlar kaydedilemedi (${err.code || "hata"})`, "err");
+      notify(
+        `Sonuçlar kaydedilemedi (${err?.code || "hata"}: ${err?.message || "izin veya bağlantı sorunu"})`,
+        "err"
+      );
+    } finally {
+      setSavingResults(false);
     }
   };
 
@@ -1101,8 +1132,8 @@ export default function App() {
 
   const registerForTournament = async (tour) => {
     if (!user || !myTeam || !isCaptain) return notify("Sadece kaptanlar kayıt olabilir.", "err");
-    if (tour.status === "finished" || (tour.mode || "registration") === "matchday") {
-      return notify("Bu turnuvada kayıt kapalı.", "err");
+    if (isRegistrationClosed(tour)) {
+      return notify("Bu turnuvada kayıtlar kapatıldı.", "err");
     }
     const isApproved = (tour.approvedTeams || []).some((t) => t.teamId === myTeam.id);
     if (isApproved) return notify("Takımınız bu turnuvada zaten onaylı.", "err");
@@ -1116,7 +1147,7 @@ export default function App() {
         tournamentTitle: tour.title,
         teamId: myTeam.id,
         teamName: myTeam.name,
-        teamLogo: myTeam.logoUrl || "",
+        teamLogo: safeLogoForResult(myTeam.logoUrl),
         captainId: user.uid,
         captainTag: currentProfile?.gamerTag || fallbackTagFromUid(user.uid),
         status: "pending",
@@ -1144,7 +1175,7 @@ export default function App() {
                 {
                   teamId: reg.teamId,
                   teamName: reg.teamName,
-                  teamLogo: reg.teamLogo || "",
+                  teamLogo: safeLogoForResult(reg.teamLogo),
                   captainTag: reg.captainTag || "",
                   approvedAt: Date.now(),
                 },
@@ -1172,9 +1203,13 @@ export default function App() {
 
   const toggleTournamentMode = async (tour) => {
     if (!isAdmin) return;
-    const nextMode = (tour.mode || "registration") === "matchday" ? "registration" : "matchday";
-    await updateDoc(doc(db, "tournaments", tour.id), { mode: nextMode });
-    notify(nextMode === "matchday" ? "Turnuva kayda kapatıldı." : "Turnuva kayıt moduna alındı.");
+    const currentlyClosed = isRegistrationClosed(tour);
+    const nextClosed = !currentlyClosed;
+    await updateDoc(doc(db, "tournaments", tour.id), {
+      registrationClosed: nextClosed,
+      mode: nextClosed ? "matchday" : "registration",
+    });
+    notify(nextClosed ? "Turnuva kayıtları kapatıldı." : "Turnuva kayıtları açıldı.");
   };
 
   const deleteTournament = async (tourId) => {
@@ -1505,16 +1540,20 @@ export default function App() {
 
         {activeTab === "home" && (
           <div className="space-y-6">
-            <section className="rounded-3xl border border-amber-400/25 bg-gradient-to-b from-[#131E36] via-[#0D1526] to-[#0A0F1C] px-6 py-10 md:py-14 text-center space-y-3">
-              <span className="inline-block text-[11px] px-3 py-1 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/30 font-semibold">
-                {homeConfig.badge}
-              </span>
-              <h1 className="text-4xl sm:text-5xl md:text-6xl font-black tracking-tight text-white">
+            <section className="py-10 md:py-14 text-center space-y-3">
+              {homeConfig.badge && (
+                <p className="text-[11px] uppercase tracking-[0.25em] text-amber-400/90 font-bold">
+                  {homeConfig.badge}
+                </p>
+              )}
+              <h1 className="text-5xl sm:text-6xl md:text-7xl font-black tracking-tight text-white">
                 {displaySiteName}
               </h1>
-              <p className="max-w-2xl mx-auto text-sm md:text-base text-amber-200/90 font-medium">
-                {homeConfig.siteMotto}
-              </p>
+              {homeConfig.siteMotto && (
+                <p className="max-w-2xl mx-auto text-sm md:text-lg text-amber-200/90 font-medium">
+                  {homeConfig.siteMotto}
+                </p>
+              )}
             </section>
 
             <section className="rounded-3xl border border-slate-800 bg-gradient-to-br from-[#111A2E] to-[#0A0F1C] overflow-hidden">
@@ -2169,7 +2208,7 @@ export default function App() {
               const pendingReg = myTeam
                 ? registrations.find((r) => r.tournamentId === t.id && r.teamId === myTeam.id && r.status === "pending")
                 : null;
-              const isClosed = isFinished || (t.mode || "registration") === "matchday";
+              const closed = isRegistrationClosed(t);
 
               return (
                 <div key={t.id} className="bg-[#0E1525] border border-slate-800 rounded-2xl overflow-hidden flex flex-col">
@@ -2182,12 +2221,12 @@ export default function App() {
                           className={`text-[11px] px-2.5 py-0.5 rounded-full border font-semibold ${
                             isFinished
                               ? "bg-emerald-500/15 text-emerald-200 border-emerald-400/40"
-                              : isClosed
-                              ? "bg-slate-800 text-slate-300 border-slate-700"
+                              : closed
+                              ? "bg-rose-500/15 text-rose-200 border-rose-400/40"
                               : "bg-sky-500/15 text-sky-200 border-sky-400/40"
                           }`}
                         >
-                          {isFinished ? "Tamamlandı" : isClosed ? "Kayıt Kapalı" : "Kayıt Açık"}
+                          {isFinished ? "Tamamlandı" : closed ? "Kayıt Kapalı" : "Kayıt Açık"}
                         </span>
                       </div>
                       <p className="text-xs text-slate-400">
@@ -2226,19 +2265,37 @@ export default function App() {
                           <span className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold">
                             Başvuru Beklemede
                           </span>
-                        ) : isCaptain && !isClosed ? (
+                        ) : closed ? (
+                          <span className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-400 text-xs">
+                            Kayıtlar Kapalı
+                          </span>
+                        ) : isCaptain ? (
                           <button onClick={() => registerForTournament(t)} className={`px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>
                             Başvur
                           </button>
                         ) : null
                       )}
                       {isAdmin && (
-                        <button
-                          onClick={() => openScoringModal(t)}
-                          className={`px-3 py-1.5 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs font-semibold flex items-center gap-1 ${btnAnim}`}
-                        >
-                          <Flag className="w-3.5 h-3.5" /> {isFinished ? "Puan Düzenle" : "Turnuvayı Bitir"}
-                        </button>
+                        <>
+                          {!isFinished && (
+                            <button
+                              onClick={() => toggleTournamentMode(t)}
+                              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold ${
+                                closed
+                                  ? "bg-sky-500/20 border-sky-400/40 text-sky-200"
+                                  : "bg-slate-900 border-slate-700 text-slate-200"
+                              } ${btnAnim}`}
+                            >
+                              {closed ? "Kaydı Aç" : "Kaydı Kapat"}
+                            </button>
+                          )}
+                          <button
+                            onClick={() => openScoringModal(t)}
+                            className={`px-3 py-1.5 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs font-semibold flex items-center gap-1 ${btnAnim}`}
+                          >
+                            <Flag className="w-3.5 h-3.5" /> {isFinished ? "Puan Düzenle" : "Turnuvayı Bitir"}
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -2256,7 +2313,7 @@ export default function App() {
           const pendingReg = myTeam
             ? registrations.find((r) => r.tournamentId === inspectedTournament.id && r.teamId === myTeam.id && r.status === "pending")
             : null;
-          const isClosed = isFinished || (inspectedTournament.mode || "registration") === "matchday";
+          const closed = isRegistrationClosed(inspectedTournament);
 
           return (
             <div className="space-y-5">
@@ -2279,6 +2336,11 @@ export default function App() {
                           <Trophy className="w-3.5 h-3.5" /> Turnuva Sonuçlandı
                         </span>
                       )}
+                      {!isFinished && closed && (
+                        <span className="inline-flex items-center gap-1 text-xs px-3 py-1 rounded-full bg-rose-500/15 border border-rose-400/40 text-rose-200 font-semibold">
+                          Kayıtlar Kapalı
+                        </span>
+                      )}
                       {!isFinished && isApproved && (
                         <span className="inline-flex items-center gap-1 text-xs px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 font-semibold">
                           <CheckCircle className="w-3.5 h-3.5" /> Takımınız Onaylandı
@@ -2292,7 +2354,7 @@ export default function App() {
                     </div>
 
                     <div className="flex flex-wrap gap-2">
-                      {!isFinished && !isApproved && !pendingReg && isCaptain && !isClosed && (
+                      {!isFinished && !isApproved && !pendingReg && !closed && isCaptain && (
                         <button
                           onClick={() => registerForTournament(inspectedTournament)}
                           className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}
@@ -2306,12 +2368,26 @@ export default function App() {
                         </span>
                       )}
                       {isAdmin && (
-                        <button
-                          onClick={() => openScoringModal(inspectedTournament)}
-                          className={`px-4 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 font-semibold text-xs flex items-center gap-1.5 ${btnAnim}`}
-                        >
-                          <Flag className="w-4 h-4" /> {isFinished ? "Puanları Düzenle" : "Turnuvayı Bitir"}
-                        </button>
+                        <>
+                          {!isFinished && (
+                            <button
+                              onClick={() => toggleTournamentMode(inspectedTournament)}
+                              className={`px-4 py-2 rounded-xl border text-xs font-semibold ${
+                                closed
+                                  ? "bg-sky-500/20 border-sky-400/40 text-sky-200"
+                                  : "bg-slate-900 border-slate-700 text-slate-200"
+                              } ${btnAnim}`}
+                            >
+                              {closed ? "Kayıtları Aç" : "Kayıtları Kapat"}
+                            </button>
+                          )}
+                          <button
+                            onClick={() => openScoringModal(inspectedTournament)}
+                            className={`px-4 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 font-semibold text-xs flex items-center gap-1.5 ${btnAnim}`}
+                          >
+                            <Flag className="w-4 h-4" /> {isFinished ? "Puanları Düzenle" : "Turnuvayı Bitir"}
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -2866,6 +2942,7 @@ export default function App() {
                       rules: tourRules.trim(),
                       imageUrl: tourImgData,
                       mode: "registration",
+                      registrationClosed: false,
                       status: "active",
                       approvedTeams: [],
                       results: [],
@@ -2892,13 +2969,15 @@ export default function App() {
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
+                      const closed = editTourForm.mode === "matchday" || !!editTourForm.registrationClosed;
                       await updateDoc(doc(db, "tournaments", editingTourId), {
                         title: editTourForm.title.trim(),
                         date: editTourForm.date.trim(),
                         prize: editTourForm.prize.trim(),
                         rules: editTourForm.rules.trim(),
                         imageUrl: editTourForm.imageUrl,
-                        mode: editTourForm.mode || "registration",
+                        mode: closed ? "matchday" : "registration",
+                        registrationClosed: closed,
                         matchDayInfo: editTourForm.matchDayInfo || "",
                       });
                       setEditingTourId(null);
@@ -2914,7 +2993,7 @@ export default function App() {
                       <input value={editTourForm.title} onChange={(e) => setEditTourForm({ ...editTourForm, title: e.target.value })} placeholder="Turnuva adı" className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm" />
                       <input value={editTourForm.date} onChange={(e) => setEditTourForm({ ...editTourForm, date: e.target.value })} placeholder="Tarih" className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm" />
                       <input value={editTourForm.prize} onChange={(e) => setEditTourForm({ ...editTourForm, prize: e.target.value })} placeholder="Ödül" className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm" />
-                      <select value={editTourForm.mode} onChange={(e) => setEditTourForm({ ...editTourForm, mode: e.target.value })} className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs">
+                      <select value={editTourForm.mode} onChange={(e) => setEditTourForm({ ...editTourForm, mode: e.target.value, registrationClosed: e.target.value === "matchday" })} className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs">
                         <option value="registration">Kayıt Açık</option>
                         <option value="matchday">Kayıt Kapalı</option>
                       </select>
@@ -2930,41 +3009,47 @@ export default function App() {
                   </form>
                 )}
 
-                {tournaments.map((t) => (
-                  <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3 rounded-xl text-xs">
-                    <div>
-                      <span className="font-semibold">{t.title}</span>
-                      <span className="text-slate-400"> · {t.status === "finished" ? "Tamamlandı" : (t.mode || "registration") === "matchday" ? "Kapalı" : "Açık"} · {(t.approvedTeams || []).length} Takım</span>
+                {tournaments.map((t) => {
+                  const closed = isRegistrationClosed(t);
+                  return (
+                    <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3 rounded-xl text-xs">
+                      <div>
+                        <span className="font-semibold">{t.title}</span>
+                        <span className="text-slate-400"> · {t.status === "finished" ? "Tamamlandı" : closed ? "Kayıt Kapalı" : "Kayıt Açık"} · {(t.approvedTeams || []).length} Takım</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button onClick={() => openScoringModal(t)} className="px-2.5 py-1 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-semibold">
+                          {t.status === "finished" ? "Puan Düzenle" : "Bitir & Puan Ver"}
+                        </button>
+                        {t.status !== "finished" && (
+                          <button onClick={() => toggleTournamentMode(t)} className="px-2.5 py-1 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200">
+                            {closed ? "Kayıtları Aç" : "Kayıtları Kapat"}
+                          </button>
+                        )}
+                        <button
+                          onClick={() => {
+                            setEditingTourId(t.id);
+                            setEditTourForm({
+                              title: t.title || "",
+                              date: t.date || "",
+                              prize: t.prize || "",
+                              rules: t.rules || "",
+                              imageUrl: t.imageUrl || "",
+                              mode: closed ? "matchday" : "registration",
+                              registrationClosed: closed,
+                              matchDayInfo: t.matchDayInfo || "",
+                            });
+                          }}
+                          className="text-amber-300"
+                          title="Düzenle"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button onClick={() => deleteTournament(t.id)} className="text-red-300"><Trash2 className="w-4 h-4" /></button>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button onClick={() => openScoringModal(t)} className="px-2.5 py-1 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-semibold">
-                        {t.status === "finished" ? "Puan Düzenle" : "Bitir & Puan Ver"}
-                      </button>
-                      <button onClick={() => toggleTournamentMode(t)} className="px-2.5 py-1 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200">
-                        {(t.mode || "registration") === "matchday" ? "Kayda Aç" : "Kaydı Kapat"}
-                      </button>
-                      <button
-                        onClick={() => {
-                          setEditingTourId(t.id);
-                          setEditTourForm({
-                            title: t.title || "",
-                            date: t.date || "",
-                            prize: t.prize || "",
-                            rules: t.rules || "",
-                            imageUrl: t.imageUrl || "",
-                            mode: t.mode || "registration",
-                            matchDayInfo: t.matchDayInfo || "",
-                          });
-                        }}
-                        className="text-amber-300"
-                        title="Düzenle"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button onClick={() => deleteTournament(t.id)} className="text-red-300"><Trash2 className="w-4 h-4" /></button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
@@ -3003,7 +3088,7 @@ export default function App() {
       </main>
 
       {isAdmin && scoringTournament && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 page-transition" onClick={() => setScoringTournamentId(null)}>
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 page-transition" onClick={() => !savingResults && setScoringTournamentId(null)}>
           <form
             onSubmit={confirmTournamentResults}
             className="bg-[#0E1525] border border-slate-700 rounded-2xl max-w-xl w-full overflow-hidden"
@@ -3014,7 +3099,7 @@ export default function App() {
                 <h3 className="font-bold text-base text-amber-300">Turnuva Sonuçları & Puan Girişi</h3>
                 <p className="text-xs text-slate-400">{scoringTournament.title}</p>
               </div>
-              <button type="button" onClick={() => setScoringTournamentId(null)}><X className="w-5 h-5" /></button>
+              <button type="button" disabled={savingResults} onClick={() => setScoringTournamentId(null)}><X className="w-5 h-5" /></button>
             </div>
 
             <div className="p-5 space-y-3 max-h-[65vh] overflow-y-auto">
@@ -3068,11 +3153,11 @@ export default function App() {
             </div>
 
             <div className="p-4 border-t border-slate-800 flex justify-end gap-2">
-              <button type="button" onClick={() => setScoringTournamentId(null)} className={`px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs ${btnAnim}`}>
+              <button type="button" disabled={savingResults} onClick={() => setScoringTournamentId(null)} className={`px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs ${btnAnim}`}>
                 İptal
               </button>
-              <button type="submit" className={`px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs flex items-center gap-1.5 ${btnAnim}`}>
-                <CheckCircle className="w-4 h-4" /> Turnuvayı Bitir ve Onayla
+              <button type="submit" disabled={savingResults} className={`px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs flex items-center gap-1.5 ${btnAnim}`}>
+                <CheckCircle className="w-4 h-4" /> {savingResults ? "Kaydediliyor..." : "Turnuvayı Bitir ve Onayla"}
               </button>
             </div>
           </form>
