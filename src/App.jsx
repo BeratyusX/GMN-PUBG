@@ -62,7 +62,6 @@ import {
   Calendar,
   Gamepad2,
   Flag,
-  Check,
   ShieldCheck,
 } from "lucide-react";
 import { auth, db, ADMIN_EMAIL } from "./firebase";
@@ -185,38 +184,27 @@ const isUserAdmin = (profile) =>
   !!profile && (profile.isAdmin === true || isRootAdminEmail(profile.email));
 
 const AdminVerifiedBadge = ({ styleType = "blue", size = 18 }) => {
-  if (styleType === "pink-scallop") {
-    return (
-      <span
-        title="Onaylı Admin"
-        className="inline-flex items-center justify-center shrink-0 align-middle"
-        style={{ width: size, height: size }}
-      >
-        <svg viewBox="0 0 24 24" className="w-full h-full">
-          <path
-            fill="#EC4899"
-            d="M12 1.4l2.2 2.1 3-.5 1.1 2.8 2.9 1-.5 3 2.1 2.2-2.1 2.2.5 3-2.9 1-1.1 2.8-3-.5L12 22.6l-2.2-2.1-3 .5-1.1-2.8-2.9-1 .5-3L1.4 12l2.1-2.2-.5-3 2.9-1 1.1-2.8 3 .5L12 1.4z"
-          />
-          <path
-            fill="none"
-            stroke="#FFFFFF"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M8.3 12.2l2.4 2.4 5-5"
-          />
-        </svg>
-      </span>
-    );
-  }
-
+  const fillColor = styleType === "pink-scallop" ? "#EC4899" : "#0EA5E9";
   return (
     <span
       title="Onaylı Admin"
-      className="inline-flex items-center justify-center rounded-full bg-sky-500 text-white shrink-0 align-middle"
+      className="inline-flex items-center justify-center shrink-0 align-middle"
       style={{ width: size, height: size }}
     >
-      <Check className="w-3 h-3 stroke-[3]" />
+      <svg viewBox="0 0 24 24" className="w-full h-full">
+        <path
+          fill={fillColor}
+          d="M12 1.4l2.2 2.1 3-.5 1.1 2.8 2.9 1-.5 3 2.1 2.2-2.1 2.2.5 3-2.9 1-1.1 2.8-3-.5L12 22.6l-2.2-2.1-3 .5-1.1-2.8-2.9-1 .5-3L1.4 12l2.1-2.2-.5-3 2.9-1 1.1-2.8 3 .5L12 1.4z"
+        />
+        <path
+          fill="none"
+          stroke="#FFFFFF"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M8.3 12.2l2.4 2.4 5-5"
+        />
+      </svg>
     </span>
   );
 };
@@ -1467,29 +1455,6 @@ export default function App() {
 
   const deleteTournament = async (tourId) => {
     if (!isAdmin) return;
-    const tour = tournaments.find((t) => t.id === tourId);
-    if (tour?.status === "finished" && Array.isArray(tour.results)) {
-      for (const r of tour.results) {
-        if (!r?.teamId) continue;
-        const existing = overallStandingsDocs.find((d) => (d.teamId || d.id) === r.teamId);
-        if (!existing) {
-          const liveTeam = teams.find((tm) => tm.id === r.teamId);
-          await setDoc(
-            doc(db, "overallStandings", r.teamId),
-            {
-              teamId: r.teamId,
-              teamName: liveTeam?.name || r.teamName || "Takım",
-              teamLogo: liveTeam?.logoUrl || r.teamLogo || "",
-              points: Number(r.points || 0),
-              kills: Number(r.kills || 0),
-              tournamentsPlayed: 1,
-              updatedAt: Date.now(),
-            },
-            { merge: true }
-          ).catch(() => {});
-        }
-      }
-    }
     const relatedRegs = registrations.filter((r) => r.tournamentId === tourId);
     for (const r of relatedRegs) await deleteDoc(doc(db, "registrations", r.id)).catch(() => {});
     await deleteDoc(doc(db, "tournaments", tourId));
@@ -1497,7 +1462,7 @@ export default function App() {
       setInspectedTournamentId(null);
       setActiveTab("tournaments");
     }
-    notify("Turnuva silindi (genel puanlar korundu).");
+    notify("Turnuva silindi (genel puan tablosuna dokunulmadı).");
   };
 
   const deleteNews = async (newsId) => {
@@ -2069,9 +2034,6 @@ export default function App() {
                             Onaylı Admin
                           </span>
                         )}
-                        <span className="text-slate-400">
-                          {(inspectedUser.friends || []).filter((fid) => fid && !deletedUserIds.has(fid)).length} Arkadaş
-                        </span>
                       </div>
                     </div>
                   </div>
@@ -3044,32 +3006,21 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setFriendsModalOpen(true)}
-                      className={`px-4 py-2.5 rounded-2xl bg-slate-950 border border-slate-700 hover:border-amber-400/50 text-left ${btnAnim}`}
-                    >
-                      <p className="text-[11px] text-slate-400">Arkadaşlarım</p>
-                      <p className="text-sm font-black text-amber-300">{myFriends.length} Kişi</p>
-                    </button>
-
-                    <div className="bg-slate-950 border border-slate-800 rounded-2xl px-4 py-2.5 flex items-center gap-3">
-                      {myTeam ? (
-                        <>
-                          <img src={myTeam.logoUrl || makeAvatar(myTeam.name)} alt="" className="w-9 h-9 rounded-xl object-cover" />
-                          <div>
-                            <p className="text-[11px] text-slate-400">Takımın</p>
-                            <p className="text-sm font-bold text-amber-300">{myTeam.name}</p>
-                          </div>
-                        </>
-                      ) : (
+                  <div className="bg-slate-950 border border-slate-800 rounded-2xl px-4 py-2.5 flex items-center gap-3">
+                    {myTeam ? (
+                      <>
+                        <img src={myTeam.logoUrl || makeAvatar(myTeam.name)} alt="" className="w-9 h-9 rounded-xl object-cover" />
                         <div>
-                          <p className="text-[11px] text-slate-400">Takım</p>
-                          <p className="text-xs text-slate-300">Takımda değilsin</p>
+                          <p className="text-[11px] text-slate-400">Takımın</p>
+                          <p className="text-sm font-bold text-amber-300">{myTeam.name}</p>
                         </div>
-                      )}
-                    </div>
+                      </>
+                    ) : (
+                      <div>
+                        <p className="text-[11px] text-slate-400">Takım</p>
+                        <p className="text-xs text-slate-300">Takımda değilsin</p>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -3085,7 +3036,7 @@ export default function App() {
                   <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
                     <div className="text-xs">
                       <p className="font-bold text-amber-300">Admin Onay Tiki Rengi</p>
-                      <p className="text-slate-400">Profilinde görünecek onay rozetini seç.</p>
+                      <p className="text-slate-400">Profilinde görünecek tırtıklı onay rozetini seç.</p>
                     </div>
                     <div className="flex items-center gap-2">
                       <button
@@ -3097,7 +3048,7 @@ export default function App() {
                             : "bg-slate-900 border-slate-700 text-slate-300"
                         } ${btnAnim}`}
                       >
-                        <AdminVerifiedBadge styleType="blue" size={16} /> Mavi Yuvarlak
+                        <AdminVerifiedBadge styleType="blue" size={16} /> Mavi Tırtıklı
                       </button>
                       <button
                         type="button"
@@ -3192,7 +3143,7 @@ export default function App() {
                     value={manualStandingsForm.teamId}
                     onChange={(e) => {
                       const id = e.target.value;
-                      const found = overallStandings.find((r) => r.teamId === id);
+                      const found = overallTeamStandings.find((r) => r.teamId === id);
                       setManualStandingsForm({
                         teamId: id,
                         points: found ? String(found.points) : "0",
