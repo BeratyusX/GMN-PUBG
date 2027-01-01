@@ -18,6 +18,8 @@ import {
   updateDoc,
   deleteDoc,
   onSnapshot,
+  query,
+  where,
   arrayUnion,
   arrayRemove,
 } from "firebase/firestore";
@@ -46,13 +48,11 @@ import {
   Send,
   Eye,
   X,
-  ArrowLeft,
   ChevronLeft,
   ChevronRight,
   MailCheck,
   RefreshCw,
   Pin,
-  Snowflake,
   Save,
   Heart,
 } from "lucide-react";
@@ -165,9 +165,7 @@ const DEFAULT_HOME = {
   subtitle:
     "Takımları incele, kadro ilanlarından oyuncu profillerine gir, özel DM veya takım sohbetiyle organize ol ve turnuvalara kayıt yaptır.",
   slidesEyebrow: "VİTRİN AKIŞI",
-  heroImageUrl: "",
-  winterTheme: true,
-  pinnedNotice: "Yeni sezon kayıtları açık — lobi saatlerinden 15 dk önce hazır olun.",
+  pinnedNotice: "Yeni sezon kayıtları açık — maç saatlerinden 15 dk önce hazır olun.",
 };
 
 const STATUS_META = {
@@ -207,7 +205,6 @@ export default function App() {
   const [passInput, setPassInput] = useState("");
   const [tagInput, setTagInput] = useState("");
   const [platformInput, setPlatformInput] = useState("PS5");
-  const [roleInput, setRoleInput] = useState("Fragger / Saldırı");
   const [authError, setAuthError] = useState("");
   const [authInfo, setAuthInfo] = useState("");
   const [busy, setBusy] = useState(false);
@@ -232,10 +229,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState("home");
   const [playerSearch, setPlayerSearch] = useState("");
   const [playerPlatformFilter, setPlayerPlatformFilter] = useState("ALL");
+  const [marketFilter, setMarketFilter] = useState("ALL");
   const [selectedNewsId, setSelectedNewsId] = useState(null);
   const [inspectedTournamentId, setInspectedTournamentId] = useState(null);
   const [inspectedTeamId, setInspectedTeamId] = useState(null);
-  const [inspectedUserId, setInspectedUserId] = useState(null);
   const [notice, setNotice] = useState(null);
 
   const [chatChannel, setChatChannel] = useState("global");
@@ -251,13 +248,7 @@ export default function App() {
   const [profileAvatarData, setProfileAvatarData] = useState("");
   const [profileBannerData, setProfileBannerData] = useState("");
   const [profilePlatform, setProfilePlatform] = useState("PS5");
-  const [profileRole, setProfileRole] = useState("Squad Oyuncusu");
-  const [profilePerspective, setProfilePerspective] = useState("TPP");
-  const [profilePlaystyle, setProfilePlaystyle] = useState("Agro / Rush");
-  const [profileActiveHours, setProfileActiveHours] = useState("21:00 - 01:00");
   const [profileBio, setProfileBio] = useState("");
-  const [profileSnowEnabled, setProfileSnowEnabled] = useState(true);
-  const [profileFeaturedAwards, setProfileFeaturedAwards] = useState([]);
 
   const [postType, setPostType] = useState("lft");
   const [postTitle, setPostTitle] = useState("");
@@ -278,8 +269,6 @@ export default function App() {
   const [tourDate, setTourDate] = useState("");
   const [tourPrize, setTourPrize] = useState("");
   const [tourRules, setTourRules] = useState("");
-  const [tourLobby, setTourLobby] = useState("");
-  const [tourImgData, setTourImgData] = useState("");
 
   const notify = (msg, type = "ok") => {
     setNotice({ msg, type });
@@ -292,12 +281,13 @@ export default function App() {
     setProfileAvatarData("");
     setProfileBannerData("");
     setProfileBio("");
-    setProfileFeaturedAwards([]);
     setNewTeamName("");
     setNewTeamLogoData("");
     setNewTeamBio("");
     setDmPeerId("");
     setOptimisticRegs([]);
+    setDmMessages([]);
+    setTeamMessages([]);
   };
 
   useEffect(() => {
@@ -325,12 +315,6 @@ export default function App() {
                   email: (u.email || "").toLowerCase(),
                   gamerTag: fallbackTagFromUid(u.uid),
                   platform: "PS5",
-                  role: "Squad Oyuncusu",
-                  perspective: "TPP",
-                  playstyle: "Agro / Rush",
-                  activeHours: "21:00 - 01:00",
-                  snowEnabled: true,
-                  featuredAwardIds: [],
                   bio: "PUBG Konsol oyuncusu.",
                   friends: [],
                   awards: [],
@@ -339,8 +323,6 @@ export default function App() {
                 },
                 { merge: true }
               );
-            } else if (!snap.data()?.email && u.email) {
-              await setDoc(userRef, { email: u.email.toLowerCase() }, { merge: true });
             }
           } catch {}
         }
@@ -354,6 +336,7 @@ export default function App() {
     };
   }, []);
 
+  // Public collections
   useEffect(() => {
     const safeSub = (colName, setter, sorter) =>
       onSnapshot(
@@ -387,8 +370,6 @@ export default function App() {
       safeSub("rules", setRules, byTime),
       safeSub("posts", setPosts, (a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
       safeSub("messages", setGlobalMessages, byTime),
-      safeSub("teamMessages", setTeamMessages, byTime),
-      safeSub("dms", setDmMessages, byTime),
       safeSub("homeSlides", setHomeSlides, byTime),
       onSnapshot(
         doc(db, "homeConfig", "main"),
@@ -408,6 +389,63 @@ export default function App() {
     return () => unsubs.forEach((u) => u());
   }, [homeConfigLoaded]);
 
+  const currentProfile = useMemo(
+    () => users.find((u) => u.id === user?.uid) || null,
+    [users, user]
+  );
+
+  const isAdmin =
+    !!user?.email &&
+    user.email.toLowerCase() === (ADMIN_EMAIL || "").toLowerCase();
+
+  const myTeam = useMemo(
+    () => teams.find((t) => t.members?.includes(user?.uid)) || null,
+    [teams, user]
+  );
+
+  const isCaptain = !!myTeam && myTeam.captainId === user?.uid;
+
+  // Team chat subscription
+  useEffect(() => {
+    if (!user || !myTeam) {
+      setTeamMessages([]);
+      return;
+    }
+    const qTeam = query(collection(db, "teamMessages"), where("teamId", "==", myTeam.id));
+    return onSnapshot(
+      qTeam,
+      (snap) => {
+        const rows = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+        setTeamMessages(rows);
+      },
+      () => {}
+    );
+  }, [user, myTeam]);
+
+  // DM subscription (persists across logout/login)
+  useEffect(() => {
+    if (!user) {
+      setDmMessages([]);
+      return;
+    }
+    const qDm = query(
+      collection(db, "dms"),
+      where("participants", "array-contains", user.uid)
+    );
+    return onSnapshot(
+      qDm,
+      (snap) => {
+        const rows = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+        setDmMessages(rows);
+      },
+      () => {}
+    );
+  }, [user]);
+
   useEffect(() => {
     if (homeSlides.length <= 1) return;
     const timer = setInterval(() => {
@@ -426,11 +464,6 @@ export default function App() {
     return Array.from(map.values());
   }, [registrations, optimisticRegs]);
 
-  const currentProfile = useMemo(
-    () => users.find((u) => u.id === user?.uid) || null,
-    [users, user]
-  );
-
   const myFriends = useMemo(
     () => (Array.isArray(currentProfile?.friends) ? currentProfile.friends : []),
     [currentProfile]
@@ -441,11 +474,10 @@ export default function App() {
     [invites, user]
   );
 
-  const isAdmin =
-    !!user?.email &&
-    user.email.toLowerCase() === (ADMIN_EMAIL || "").toLowerCase();
-
-  const snowActive = !!(homeConfig.winterTheme && profileSnowEnabled);
+  const myAwards = useMemo(
+    () => normalizeAwards(currentProfile?.awards),
+    [currentProfile]
+  );
 
   const isDeletedAccount = useMemo(() => {
     if (!user) return false;
@@ -455,13 +487,6 @@ export default function App() {
         (user.email && (d.email || "").toLowerCase() === user.email.toLowerCase())
     );
   }, [deletedUsers, user]);
-
-  const myTeam = useMemo(
-    () => teams.find((t) => t.members?.includes(user?.uid)) || null,
-    [teams, user]
-  );
-
-  const isCaptain = !!myTeam && myTeam.captainId === user?.uid;
 
   const selectedNews = useMemo(
     () => news.find((n) => n.id === selectedNewsId) || null,
@@ -478,11 +503,6 @@ export default function App() {
     [teams, inspectedTeamId]
   );
 
-  const inspectedUser = useMemo(
-    () => users.find((u) => u.id === inspectedUserId) || null,
-    [users, inspectedUserId]
-  );
-
   const filteredPlayers = useMemo(() => {
     const q = playerSearch.trim().toLowerCase();
     return users.filter((u) => {
@@ -492,20 +512,21 @@ export default function App() {
       }
       if (!q) return true;
       const tag = (u.gamerTag || fallbackTagFromUid(u.id)).toLowerCase();
-      const role = (u.role || "").toLowerCase();
-      const style = (u.playstyle || "").toLowerCase();
-      return tag.includes(q) || role.includes(q) || style.includes(q);
+      return tag.includes(q);
     });
   }, [users, playerSearch, playerPlatformFilter]);
 
-  const sortedPosts = useMemo(
-    () =>
-      [...posts].sort((a, b) => {
-        if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
-        return (b.createdAt || 0) - (a.createdAt || 0);
-      }),
-    [posts]
-  );
+  const sortedPosts = useMemo(() => {
+    const base = [...posts].sort((a, b) => {
+      if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
+    if (marketFilter === "PINNED") return base.filter((p) => !!p.pinned);
+    if (marketFilter === "LFT" || marketFilter === "LFP") {
+      return base.filter((p) => (p.type || "lft").toLowerCase() === marketFilter.toLowerCase());
+    }
+    return base;
+  }, [posts, marketFilter]);
 
   useEffect(() => {
     if (!user || !currentProfile || profileDirty) return;
@@ -513,17 +534,7 @@ export default function App() {
     setProfileAvatarData(currentProfile.avatarUrl || "");
     setProfileBannerData(currentProfile.bannerUrl || "");
     setProfilePlatform(currentProfile.platform || "PS5");
-    setProfileRole(currentProfile.role || "Squad Oyuncusu");
-    setProfilePerspective(currentProfile.perspective || "TPP");
-    setProfilePlaystyle(currentProfile.playstyle || "Agro / Rush");
-    setProfileActiveHours(currentProfile.activeHours || "21:00 - 01:00");
     setProfileBio(currentProfile.bio || "");
-    setProfileSnowEnabled(currentProfile.snowEnabled !== false);
-    setProfileFeaturedAwards(
-      Array.isArray(currentProfile.featuredAwardIds)
-        ? currentProfile.featuredAwardIds
-        : []
-    );
   }, [user, currentProfile, profileDirty]);
 
   const handleImagePick = async (e, setter, maxSize = 440) => {
@@ -596,18 +607,6 @@ export default function App() {
     }
   };
 
-  const toggleFeaturedAward = (awardId) => {
-    setProfileDirty(true);
-    setProfileFeaturedAwards((prev) => {
-      if (prev.includes(awardId)) return prev.filter((id) => id !== awardId);
-      if (prev.length >= 3) {
-        notify("En fazla 3 ödül öne çıkarılabilir.", "err");
-        return prev;
-      }
-      return [...prev, awardId];
-    });
-  };
-
   const handleAuth = async (e) => {
     e.preventDefault();
     setAuthError("");
@@ -641,12 +640,6 @@ export default function App() {
             email: cleanEmail,
             gamerTag: tagInput.trim(),
             platform: platformInput,
-            role: roleInput,
-            perspective: "TPP",
-            playstyle: "Agro / Rush",
-            activeHours: "21:00 - 01:00",
-            snowEnabled: true,
-            featuredAwardIds: [],
             avatarUrl: "",
             bannerUrl: "",
             bio: "Yeni PUBG Konsol oyuncusu.",
@@ -688,7 +681,10 @@ export default function App() {
     try {
       await auth.currentUser.reload();
       setUser(auth.currentUser);
-      notify(auth.currentUser.emailVerified ? "E-postan doğrulandı!" : "Henüz doğrulanmamış.", auth.currentUser.emailVerified ? "ok" : "err");
+      notify(
+        auth.currentUser.emailVerified ? "E-postan doğrulandı!" : "Henüz doğrulanmamış.",
+        auth.currentUser.emailVerified ? "ok" : "err"
+      );
     } finally {
       setBusy(false);
     }
@@ -714,13 +710,7 @@ export default function App() {
           avatarUrl: profileAvatarData,
           bannerUrl: profileBannerData,
           platform: profilePlatform,
-          role: profileRole,
-          perspective: profilePerspective,
-          playstyle: profilePlaystyle,
-          activeHours: profileActiveHours.trim() || "21:00 - 01:00",
           bio: profileBio.trim(),
-          snowEnabled: profileSnowEnabled,
-          featuredAwardIds: profileFeaturedAwards.slice(0, 3),
         },
         { merge: true }
       );
@@ -807,7 +797,9 @@ export default function App() {
 
   const registerForTournament = async (tour) => {
     if (!user || !myTeam || !isCaptain) return notify("Sadece kaptanlar kayıt olabilir.", "err");
-    const exists = effectiveRegistrations.find((r) => r.tournamentId === tour.id && r.teamId === myTeam.id);
+    const exists = effectiveRegistrations.find(
+      (r) => r.tournamentId === tour.id && r.teamId === myTeam.id
+    );
     if (exists) return notify("Zaten başvurdunuz.", "err");
     const tempId = `opt_${tour.id}_${myTeam.id}`;
     const payload = {
@@ -876,21 +868,11 @@ export default function App() {
     }
   };
 
-  const toggleWinterTheme = async () => {
-    if (!isAdmin) return notify("Sadece admin kar temasını değiştirebilir.", "err");
-    try {
-      const nextVal = !homeConfig.winterTheme;
-      await setDoc(doc(db, "homeConfig", "main"), { winterTheme: nextVal }, { merge: true });
-      notify(nextVal ? "Kar teması açıldı." : "Kar teması kapatıldı.");
-    } catch (err) {
-      notify(`Kar teması güncellenemedi (${err.code || "hata"})`, "err");
-    }
-  };
-
   const sendMessage = async (e) => {
     e.preventDefault();
     const activeAuthUser = auth.currentUser || user;
-    if (!activeAuthUser || !activeAuthUser.emailVerified) {
+    if (!activeAuthUser) return notify("Mesaj göndermek için giriş yapın.", "err");
+    if (!activeAuthUser.emailVerified && !isAdmin) {
       return notify("Sohbet için e-postanızı doğrulayın.", "err");
     }
     const text = chatText.trim();
@@ -898,6 +880,7 @@ export default function App() {
 
     const senderTag = currentProfile?.gamerTag || fallbackTagFromUid(activeAuthUser.uid);
     const senderAvatar = currentProfile?.avatarUrl || makeAvatar(senderTag);
+    const now = Date.now();
     try {
       if (chatChannel === "global") {
         await addDoc(collection(db, "messages"), {
@@ -905,7 +888,7 @@ export default function App() {
           senderId: activeAuthUser.uid,
           senderTag,
           senderAvatar,
-          createdAt: Date.now(),
+          createdAt: now,
         });
       } else if (chatChannel === "team") {
         if (!myTeam) return notify("Önce bir takıma katılın.", "err");
@@ -915,7 +898,7 @@ export default function App() {
           senderId: activeAuthUser.uid,
           senderTag,
           senderAvatar,
-          createdAt: Date.now(),
+          createdAt: now,
         });
       } else if (chatChannel === "dm") {
         if (!dmPeerId || dmPeerId === activeAuthUser.uid) {
@@ -928,7 +911,7 @@ export default function App() {
           senderId: activeAuthUser.uid,
           senderTag,
           senderAvatar,
-          createdAt: Date.now(),
+          createdAt: now,
         });
       }
       setChatText("");
@@ -943,16 +926,11 @@ export default function App() {
     return dmMessages.filter((m) => m.threadKey === key);
   }, [dmMessages, user, dmPeerId]);
 
-  const activeTeamChat = useMemo(() => {
-    if (!myTeam) return [];
-    return teamMessages.filter((m) => m.teamId === myTeam.id);
-  }, [teamMessages, myTeam]);
-
   const activeChatList =
     chatChannel === "global"
       ? globalMessages
       : chatChannel === "team"
-      ? activeTeamChat
+      ? teamMessages
       : activeDmThread;
 
   if (authLoading) {
@@ -1029,24 +1007,23 @@ export default function App() {
         }
       `}</style>
 
-      {snowActive && (
-        <div className="pointer-events-none fixed inset-0 overflow-hidden z-40" aria-hidden="true">
-          {SNOWFLAKES.map((f, idx) => (
-            <span
-              key={idx}
-              className="snow-flake"
-              style={{
-                left: f.left,
-                width: `${f.size}px`,
-                height: `${f.size}px`,
-                opacity: f.op,
-                animationDuration: f.dur,
-                animationDelay: f.delay,
-              }}
-            />
-          ))}
-        </div>
-      )}
+      {/* Kalıcı kış kar efekti */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden z-40" aria-hidden="true">
+        {SNOWFLAKES.map((f, idx) => (
+          <span
+            key={idx}
+            className="snow-flake"
+            style={{
+              left: f.left,
+              width: `${f.size}px`,
+              height: `${f.size}px`,
+              opacity: f.op,
+              animationDuration: f.dur,
+              animationDelay: f.delay,
+            }}
+          />
+        ))}
+      </div>
 
       {notice && (
         <div
@@ -1107,15 +1084,6 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => setProfileSnowEnabled((v) => !v)}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs border border-sky-400/30 bg-sky-500/10 text-sky-200 ${btnAnim}`}
-              title="Kar efekti"
-            >
-              <Snowflake className="w-3.5 h-3.5" />
-              {snowActive ? "Kar Açık" : "Kar Kapalı"}
-            </button>
-
             {user ? (
               <>
                 <button
@@ -1161,13 +1129,10 @@ export default function App() {
             {authMode === "register" && (
               <>
                 <input value={tagInput} onChange={(e) => setTagInput(e.target.value)} placeholder="Oyuncu Adı" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
-                <div className="grid grid-cols-2 gap-2">
-                  <select value={platformInput} onChange={(e) => setPlatformInput(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm">
-                    <option value="PS5">PS5</option>
-                    <option value="Xbox">Xbox</option>
-                  </select>
-                  <input value={roleInput} onChange={(e) => setRoleInput(e.target.value)} placeholder="Rol" className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
-                </div>
+                <select value={platformInput} onChange={(e) => setPlatformInput(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm">
+                  <option value="PS5">PS5</option>
+                  <option value="Xbox">Xbox</option>
+                </select>
               </>
             )}
             <input type="email" value={emailInput} onChange={(e) => setEmailInput(e.target.value)} placeholder="E-posta" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
@@ -1229,7 +1194,7 @@ export default function App() {
         {activeTab === "players" && (
           <div className="space-y-4">
             <div className="flex flex-wrap gap-2">
-              <input value={playerSearch} onChange={(e) => setPlayerSearch(e.target.value)} placeholder="Oyuncu veya rol ara..." className="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm flex-1 min-w-[200px]" />
+              <input value={playerSearch} onChange={(e) => setPlayerSearch(e.target.value)} placeholder="Oyuncu ara..." className="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm flex-1 min-w-[200px]" />
               {["ALL", "PS5", "Xbox"].map((p) => (
                 <button key={p} onClick={() => setPlayerPlatformFilter(p)} className={`px-3 py-2 rounded-xl text-xs border ${playerPlatformFilter === p ? "bg-amber-400/20 border-amber-400/40 text-amber-300" : "bg-slate-900 border-slate-800"} ${btnAnim}`}>
                   {p === "ALL" ? "Tümü" : p}
@@ -1246,7 +1211,7 @@ export default function App() {
                       <img src={u.avatarUrl || makeAvatar(tag)} alt="" className="w-11 h-11 rounded-xl object-cover" />
                       <div className="min-w-0">
                         <p className="font-bold text-sm truncate">{tag}</p>
-                        <p className="text-xs text-slate-400">{u.platform || "PS5"} · {u.role || "Oyuncu"}</p>
+                        <p className="text-xs text-slate-400">{u.platform || "PS5"}</p>
                       </div>
                     </div>
                     {user && u.id !== user.uid && (
@@ -1367,6 +1332,34 @@ export default function App() {
 
         {activeTab === "market" && (
           <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex gap-1.5">
+                {[
+                  { id: "ALL", label: "Tümü" },
+                  { id: "PINNED", label: "Sabitli" },
+                  { id: "LFT", label: "LFT" },
+                  { id: "LFP", label: "LFP" },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => setMarketFilter(f.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs border ${
+                      marketFilter === f.id
+                        ? "bg-amber-400/20 border-amber-400/40 text-amber-300"
+                        : "bg-slate-900 border-slate-800 text-slate-300"
+                    } ${btnAnim}`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              {isAdmin && (
+                <span className="text-xs px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30 text-rose-200 font-semibold">
+                  Admin Kontrolü Aktif
+                </span>
+              )}
+            </div>
+
             {user && (
               <form
                 onSubmit={async (e) => {
@@ -1513,15 +1506,19 @@ export default function App() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-              {activeChatList.map((m) => (
-                <div key={m.id} className="flex items-start gap-2.5 bg-slate-950/70 border border-slate-800/80 rounded-xl p-3">
-                  <img src={m.senderAvatar || makeAvatar(m.senderTag)} alt="" className="w-8 h-8 rounded-lg object-cover shrink-0" />
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-amber-300">{m.senderTag}</p>
-                    <p className="text-sm text-slate-100 break-words">{m.text}</p>
+              {activeChatList.length === 0 ? (
+                <p className="text-xs text-slate-500 text-center py-8">Henüz mesaj yok.</p>
+              ) : (
+                activeChatList.map((m) => (
+                  <div key={m.id} className="flex items-start gap-2.5 bg-slate-950/70 border border-slate-800/80 rounded-xl p-3">
+                    <img src={m.senderAvatar || makeAvatar(m.senderTag)} alt="" className="w-8 h-8 rounded-lg object-cover shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-amber-300">{m.senderTag}</p>
+                      <p className="text-sm text-slate-100 break-words">{m.text}</p>
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
 
             <form onSubmit={sendMessage} className="p-3 border-t border-slate-800 flex gap-2">
@@ -1534,82 +1531,105 @@ export default function App() {
         )}
 
         {activeTab === "profile" && user && (
-          <form onSubmit={saveProfile} className="max-w-xl bg-[#0E1525] border border-slate-800 rounded-2xl overflow-hidden">
-            {profileBannerData && <img src={profileBannerData} alt="" className="w-full h-32 object-cover" />}
-            <div className="p-6 space-y-3">
-              <div className="flex items-center gap-3">
-                <img src={profileAvatarData || makeAvatar(profileTag)} alt="" className="w-14 h-14 rounded-2xl object-cover" />
-                <div>
-                  <h2 className="font-bold text-lg">{profileTag || "Profil"}</h2>
-                  <p className="text-xs text-slate-400">{user.email}</p>
+          <div className="max-w-xl space-y-4">
+            <form onSubmit={saveProfile} className="bg-[#0E1525] border border-slate-800 rounded-2xl overflow-hidden">
+              {profileBannerData && <img src={profileBannerData} alt="" className="w-full h-32 object-cover" />}
+              <div className="p-6 space-y-3">
+                <div className="flex items-center gap-3">
+                  <img src={profileAvatarData || makeAvatar(profileTag)} alt="" className="w-14 h-14 rounded-2xl object-cover" />
+                  <div>
+                    <h2 className="font-bold text-lg">{profileTag || "Profil"}</h2>
+                    <p className="text-xs text-slate-400">{user.email}</p>
+                  </div>
                 </div>
-              </div>
-              <input value={profileTag} onChange={(e) => { setProfileDirty(true); setProfileTag(e.target.value); }} placeholder="Oyuncu Adı" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
-              <div className="grid grid-cols-2 gap-2">
-                <select value={profilePlatform} onChange={(e) => { setProfileDirty(true); setProfilePlatform(e.target.value); }} className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm">
+
+                {/* Sadece takım (logosuyla) */}
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center gap-3">
+                  {myTeam ? (
+                    <>
+                      <img src={myTeam.logoUrl || makeAvatar(myTeam.name)} alt="" className="w-10 h-10 rounded-xl object-cover" />
+                      <div>
+                        <p className="text-[11px] text-slate-400">Takımın</p>
+                        <p className="text-sm font-bold text-amber-300">{myTeam.name}</p>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-xs text-slate-400">Şu an bir takımda değilsin.</p>
+                  )}
+                </div>
+
+                <input value={profileTag} onChange={(e) => { setProfileDirty(true); setProfileTag(e.target.value); }} placeholder="Oyuncu Adı" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
+                <select value={profilePlatform} onChange={(e) => { setProfileDirty(true); setProfilePlatform(e.target.value); }} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm">
                   <option value="PS5">PS5</option>
                   <option value="Xbox">Xbox</option>
                 </select>
-                <input value={profileRole} onChange={(e) => { setProfileDirty(true); setProfileRole(e.target.value); }} placeholder="Rol" className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
-              </div>
-              <textarea value={profileBio} onChange={(e) => { setProfileDirty(true); setProfileBio(e.target.value); }} placeholder="Biyografi" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
-              <div className="flex flex-wrap gap-2">
-                <label className={`px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer ${btnAnim}`}>
-                  Avatar Seç
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => { setProfileDirty(true); handleImagePick(e, setProfileAvatarData, 320); }} />
-                </label>
-                <label className={`px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer ${btnAnim}`}>
-                  Banner Seç
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => { setProfileDirty(true); handleImagePick(e, setProfileBannerData, 640); }} />
-                </label>
-              </div>
-              <label className="flex items-center gap-2 text-xs text-slate-300">
-                <input type="checkbox" checked={profileSnowEnabled} onChange={(e) => { setProfileDirty(true); setProfileSnowEnabled(e.target.checked); }} />
-                Kar temasını göster
-              </label>
-              <button disabled={busy} className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 ${btnAnim}`}>
-                <Save className="w-4 h-4" /> Kaydet
-              </button>
-              {myInvites.length > 0 && (
-                <div className="pt-3 border-t border-slate-800 space-y-2">
-                  <p className="text-xs font-bold text-amber-300">Takım Davetleri</p>
-                  {myInvites.map((inv) => (
-                    <div key={inv.id} className="flex items-center justify-between bg-slate-950 p-2.5 rounded-xl text-xs">
-                      <span>{inv.teamName}</span>
-                      <div className="flex gap-1.5">
-                        <button type="button" onClick={() => respondInvite(inv, true)} className="px-2.5 py-1 rounded bg-emerald-600 text-white">Kabul</button>
-                        <button type="button" onClick={() => respondInvite(inv, false)} className="px-2.5 py-1 rounded bg-red-600 text-white">Red</button>
+                <textarea value={profileBio} onChange={(e) => { setProfileDirty(true); setProfileBio(e.target.value); }} placeholder="Biyografi" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
+                <div className="flex flex-wrap gap-2">
+                  <label className={`px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer ${btnAnim}`}>
+                    Avatar Seç
+                    <input type="file" accept="image/*" className="hidden" onChange={(e) => { setProfileDirty(true); handleImagePick(e, setProfileAvatarData, 320); }} />
+                  </label>
+                  <label className={`px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer ${btnAnim}`}>
+                    Banner Seç
+                    <input type="file" accept="image/*" className="hidden" onChange={(e) => { setProfileDirty(true); handleImagePick(e, setProfileBannerData, 640); }} />
+                  </label>
+                </div>
+                <button disabled={busy} className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 ${btnAnim}`}>
+                  <Save className="w-4 h-4" /> Kaydet
+                </button>
+
+                {myInvites.length > 0 && (
+                  <div className="pt-3 border-t border-slate-800 space-y-2">
+                    <p className="text-xs font-bold text-amber-300">Takım Davetleri</p>
+                    {myInvites.map((inv) => (
+                      <div key={inv.id} className="flex items-center justify-between bg-slate-950 p-2.5 rounded-xl text-xs">
+                        <span>{inv.teamName}</span>
+                        <div className="flex gap-1.5">
+                          <button type="button" onClick={() => respondInvite(inv, true)} className="px-2.5 py-1 rounded bg-emerald-600 text-white">Kabul</button>
+                          <button type="button" onClick={() => respondInvite(inv, false)} className="px-2.5 py-1 rounded bg-red-600 text-white">Red</button>
+                        </div>
                       </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </form>
+
+            {/* Varsa ödüller */}
+            {myAwards.length > 0 && (
+              <div className="bg-[#0E1525] border border-slate-800 rounded-2xl p-5 space-y-3">
+                <h3 className="text-sm font-bold text-amber-300 flex items-center gap-1.5">
+                  <Award className="w-4 h-4" /> Ödüllerim
+                </h3>
+                <div className="flex flex-wrap gap-2">
+                  {myAwards.map((a) => (
+                    <div key={a.id} className="flex items-center gap-2 bg-slate-950 border border-slate-800 px-3 py-2 rounded-xl text-xs">
+                      {a.logoUrl && <img src={a.logoUrl} alt="" className="w-5 h-5 rounded object-cover" />}
+                      <span>{a.title}</span>
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
-          </form>
+              </div>
+            )}
+          </div>
         )}
 
         {activeTab === "admin" && isAdmin && (
           <div className="bg-[#0E1525] border border-slate-800 rounded-2xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { id: "home", label: "Ana Sayfa" },
-                  { id: "slides", label: "Slaytlar" },
-                  { id: "news", label: "Haberler" },
-                  { id: "rules", label: "Kurallar" },
-                  { id: "tournaments", label: "Turnuvalar" },
-                  { id: "regs", label: "Başvurular" },
-                  { id: "users", label: "Kullanıcılar" },
-                ].map((t) => (
-                  <button key={t.id} onClick={() => setAdminSubTab(t.id)} className={`px-3 py-1.5 rounded-xl text-xs border ${adminSubTab === t.id ? "bg-rose-500/20 border-rose-400/40 text-rose-200" : "bg-slate-900 border-slate-800"} ${btnAnim}`}>
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-              <button onClick={toggleWinterTheme} className={`px-3 py-1.5 rounded-xl text-xs border border-sky-400/40 bg-sky-500/20 text-sky-200 flex items-center gap-1.5 ${btnAnim}`}>
-                <Snowflake className="w-3.5 h-3.5" />
-                Genel Kar: {homeConfig.winterTheme ? "Açık" : "Kapalı"}
-              </button>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: "home", label: "Ana Sayfa" },
+                { id: "slides", label: "Slaytlar" },
+                { id: "news", label: "Haberler" },
+                { id: "rules", label: "Kurallar" },
+                { id: "tournaments", label: "Turnuvalar" },
+                { id: "regs", label: "Başvurular" },
+                { id: "users", label: "Kullanıcılar" },
+              ].map((t) => (
+                <button key={t.id} onClick={() => setAdminSubTab(t.id)} className={`px-3 py-1.5 rounded-xl text-xs border ${adminSubTab === t.id ? "bg-rose-500/20 border-rose-400/40 text-rose-200" : "bg-slate-900 border-slate-800"} ${btnAnim}`}>
+                  {t.label}
+                </button>
+              ))}
             </div>
 
             {adminSubTab === "home" && (
@@ -1719,8 +1739,14 @@ export default function App() {
                   onSubmit={async (e) => {
                     e.preventDefault();
                     if (!tourTitle.trim()) return;
-                    await addDoc(collection(db, "tournaments"), { title: tourTitle.trim(), date: tourDate.trim(), prize: tourPrize.trim(), rules: tourRules.trim(), lobbyInfo: tourLobby.trim(), imageUrl: tourImgData, createdAt: Date.now() });
-                    setTourTitle(""); setTourDate(""); setTourPrize(""); setTourRules(""); setTourLobby(""); setTourImgData("");
+                    await addDoc(collection(db, "tournaments"), {
+                      title: tourTitle.trim(),
+                      date: tourDate.trim(),
+                      prize: tourPrize.trim(),
+                      rules: tourRules.trim(),
+                      createdAt: Date.now(),
+                    });
+                    setTourTitle(""); setTourDate(""); setTourPrize(""); setTourRules("");
                     notify("Turnuva eklendi.");
                   }}
                   className="grid sm:grid-cols-2 gap-2"
@@ -1728,7 +1754,7 @@ export default function App() {
                   <input value={tourTitle} onChange={(e) => setTourTitle(e.target.value)} placeholder="Turnuva adı" className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
                   <input value={tourDate} onChange={(e) => setTourDate(e.target.value)} placeholder="Tarih" className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
                   <input value={tourPrize} onChange={(e) => setTourPrize(e.target.value)} placeholder="Ödül" className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
-                  <input value={tourLobby} onChange={(e) => setTourLobby(e.target.value)} placeholder="Lobi bilgisi" className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
+                  <input value={tourRules} onChange={(e) => setTourRules(e.target.value)} placeholder="Kurallar" className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
                   <button className={`sm:col-span-2 px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>Oluştur</button>
                 </form>
                 {tournaments.map((t) => (
@@ -1793,7 +1819,6 @@ export default function App() {
               <button onClick={() => setInspectedTournamentId(null)}><X className="w-5 h-5" /></button>
             </div>
             <p className="text-xs text-slate-400">{inspectedTournament.date} · {inspectedTournament.prize}</p>
-            {inspectedTournament.lobbyInfo && <p className="text-xs text-amber-200">Lobi: {inspectedTournament.lobbyInfo}</p>}
             {inspectedTournament.rules && <p className="text-sm text-slate-300 whitespace-pre-line">{inspectedTournament.rules}</p>}
           </div>
         </div>
