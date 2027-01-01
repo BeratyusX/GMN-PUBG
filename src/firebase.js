@@ -12,7 +12,7 @@ const firebaseConfig = {
   measurementId: "G-B2CS1NHYTK"
 };
 
-export const ADMIN_EMAIL = "BURAYA_KENDI_EPOSTANI_YAZ@gmail.com";
+export const ADMIN_EMAIL = "beratkizil@gmail.com";
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
