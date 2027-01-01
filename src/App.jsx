@@ -95,6 +95,8 @@ const formatTime = (ts) => {
   }
 };
 
+const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
 const BLOCKED_EMAIL_DOMAINS = new Set([
   "mailinator.com",
   "tempmail.com",
@@ -231,8 +233,7 @@ const sortStandings = (rows = []) =>
     return String(a.teamName || "").localeCompare(String(b.teamName || ""), "tr");
   });
 
-const safeLogoForResult = (logo = "") =>
-  typeof logo === "string" && logo.length <= 45000 ? logo : "";
+const safeLogoForResult = (logo = "") => (typeof logo === "string" ? logo : "");
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -250,6 +251,7 @@ export default function App() {
   const [deletedUsers, setDeletedUsers] = useState([]);
   const [teams, setTeams] = useState([]);
   const [tournaments, setTournaments] = useState([]);
+  const [overallStandingsDocs, setOverallStandingsDocs] = useState([]);
   const [registrations, setRegistrations] = useState([]);
   const [invites, setInvites] = useState([]);
   const [postApplications, setPostApplications] = useState([]);
@@ -281,6 +283,14 @@ export default function App() {
   const [scoreDrafts, setScoreDrafts] = useState({});
   const [savingResults, setSavingResults] = useState(false);
 
+  // Admin manual overall standings editor state
+  const [manualStandingsForm, setManualStandingsForm] = useState({
+    teamId: "",
+    points: "0",
+    kills: "0",
+    tournamentsPlayed: "1",
+  });
+
   const [chatChannel, setChatChannel] = useState("dm");
   const [dmPeerId, setDmPeerId] = useState("");
   const [chatText, setChatText] = useState("");
@@ -289,6 +299,11 @@ export default function App() {
   const [newTeamName, setNewTeamName] = useState("");
   const [newTeamLogoData, setNewTeamLogoData] = useState("");
   const [newTeamBio, setNewTeamBio] = useState("");
+
+  // Captain team edit state
+  const [teamEditName, setTeamEditName] = useState("");
+  const [teamEditLogo, setTeamEditLogo] = useState("");
+  const [teamEditBio, setTeamEditBio] = useState("");
 
   const [profileTag, setProfileTag] = useState("");
   const [profileDirty, setProfileDirty] = useState(false);
@@ -420,6 +435,7 @@ export default function App() {
       safeSub("deletedUsers", setDeletedUsers),
       safeSub("teams", setTeams),
       safeSub("tournaments", setTournaments, (a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
+      safeSub("overallStandings", setOverallStandingsDocs),
       safeSub("registrations", setRegistrations, (a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
       safeSub("invites", setInvites, (a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
       safeSub("postApplications", setPostApplications, (a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
@@ -466,6 +482,13 @@ export default function App() {
   );
 
   const isCaptain = !!myTeam && myTeam.captainId === user?.uid;
+
+  useEffect(() => {
+    if (!myTeam) return;
+    setTeamEditName(myTeam.name || "");
+    setTeamEditLogo(myTeam.logoUrl || "");
+    setTeamEditBio(myTeam.bio || "");
+  }, [myTeam]);
 
   useEffect(() => {
     if (!isCaptain && postType === "lfp") {
@@ -616,10 +639,28 @@ export default function App() {
 
   const overallTeamStandings = useMemo(() => {
     const map = new Map();
+
+    // 1. Kalıcı / manuel genel puan kayıtları (silinen turnuvalar dahil)
+    for (const docRow of overallStandingsDocs) {
+      const teamId = docRow.teamId || docRow.id;
+      if (!teamId) continue;
+      const liveTeam = teams.find((tm) => tm.id === teamId);
+      map.set(teamId, {
+        teamId,
+        teamName: liveTeam?.name || docRow.teamName || "Takım",
+        teamLogo: liveTeam?.logoUrl || docRow.teamLogo || "",
+        points: Number(docRow.points || 0),
+        kills: Number(docRow.kills || 0),
+        tournamentsPlayed: Number(docRow.tournamentsPlayed || 0),
+        manualOverride: !!docRow.manualOverride,
+      });
+    }
+
+    // 2. Henüz overallStandings'e işlenmemiş bitmiş turnuvalar (geriye dönük uyum)
     for (const t of tournaments) {
       if (t.status !== "finished" || !Array.isArray(t.results)) continue;
       for (const r of t.results) {
-        if (!r?.teamId) continue;
+        if (!r?.teamId || map.has(r.teamId)) continue;
         const liveTeam = teams.find((tm) => tm.id === r.teamId);
         const prev = map.get(r.teamId) || {
           teamId: r.teamId,
@@ -628,6 +669,7 @@ export default function App() {
           points: 0,
           kills: 0,
           tournamentsPlayed: 0,
+          manualOverride: false,
         };
         prev.points += Number(r.points || 0);
         prev.kills += Number(r.kills || 0);
@@ -635,8 +677,9 @@ export default function App() {
         map.set(r.teamId, prev);
       }
     }
+
     return sortStandings(Array.from(map.values()));
-  }, [tournaments, teams]);
+  }, [overallStandingsDocs, tournaments, teams]);
 
   const friendUsers = useMemo(() => {
     const q = playerSearch.trim().toLowerCase();
@@ -760,18 +803,22 @@ export default function App() {
     const approved = Array.isArray(scoringTournament.approvedTeams)
       ? scoringTournament.approvedTeams
       : [];
+    const prevResults = Array.isArray(scoringTournament.results)
+      ? scoringTournament.results
+      : [];
 
     const results = sortStandings(
       approved
         .filter((tm) => tm?.teamId)
         .map((tm) => {
+          const liveTeam = teams.find((x) => x.id === tm.teamId);
           const draft = scoreDrafts[tm.teamId] || { points: 0, kills: 0 };
           const parsedPoints = Number(draft.points);
           const parsedKills = Number(draft.kills);
           return {
             teamId: String(tm.teamId),
-            teamName: String(tm.teamName || "Takım"),
-            teamLogo: safeLogoForResult(tm.teamLogo),
+            teamName: String(liveTeam?.name || tm.teamName || "Takım"),
+            teamLogo: safeLogoForResult(liveTeam?.logoUrl || tm.teamLogo),
             points: Number.isFinite(parsedPoints) && parsedPoints >= 0 ? Math.floor(parsedPoints) : 0,
             kills: Number.isFinite(parsedKills) && parsedKills >= 0 ? Math.floor(parsedKills) : 0,
           };
@@ -791,6 +838,37 @@ export default function App() {
         },
         { merge: true }
       );
+
+      // Kalıcı genel puan tablosuna farkı ekle (turnuva silinse bile korunur)
+      const prevMap = new Map(prevResults.map((r) => [r.teamId, r]));
+      const nextMap = new Map(results.map((r) => [r.teamId, r]));
+      const allTeamIds = new Set([...prevMap.keys(), ...nextMap.keys()]);
+
+      for (const teamId of allTeamIds) {
+        const prevR = prevMap.get(teamId) || { points: 0, kills: 0 };
+        const nextR = nextMap.get(teamId) || { points: 0, kills: 0 };
+        const deltaPoints = Number(nextR.points || 0) - Number(prevR.points || 0);
+        const deltaKills = Number(nextR.kills || 0) - Number(prevR.kills || 0);
+        const playedDelta =
+          scoringTournament.status === "finished" ? 0 : nextMap.has(teamId) ? 1 : 0;
+
+        const existingDoc = overallStandingsDocs.find((d) => (d.teamId || d.id) === teamId);
+        const liveTeam = teams.find((x) => x.id === teamId);
+        await setDoc(
+          doc(db, "overallStandings", teamId),
+          {
+            teamId,
+            teamName: liveTeam?.name || nextR.teamName || prevR.teamName || existingDoc?.teamName || "Takım",
+            teamLogo: liveTeam?.logoUrl || nextR.teamLogo || prevR.teamLogo || existingDoc?.teamLogo || "",
+            points: Math.max(0, Number(existingDoc?.points || 0) + deltaPoints),
+            kills: Math.max(0, Number(existingDoc?.kills || 0) + deltaKills),
+            tournamentsPlayed: Math.max(0, Number(existingDoc?.tournamentsPlayed || 0) + playedDelta),
+            updatedAt: Date.now(),
+          },
+          { merge: true }
+        );
+      }
+
       const finishedId = scoringTournament.id;
       setScoringTournamentId(null);
       setInspectedTournamentId(finishedId);
@@ -804,6 +882,34 @@ export default function App() {
     } finally {
       setSavingResults(false);
     }
+  };
+
+  const saveManualStandingsRow = async (e) => {
+    e.preventDefault();
+    if (!isAdmin || !manualStandingsForm.teamId) return;
+    const team = teams.find((t) => t.id === manualStandingsForm.teamId);
+    const existing = overallStandingsDocs.find(
+      (d) => (d.teamId || d.id) === manualStandingsForm.teamId
+    );
+    const pts = Math.max(0, Math.floor(Number(manualStandingsForm.points) || 0));
+    const kills = Math.max(0, Math.floor(Number(manualStandingsForm.kills) || 0));
+    const played = Math.max(0, Math.floor(Number(manualStandingsForm.tournamentsPlayed) || 0));
+
+    await setDoc(
+      doc(db, "overallStandings", manualStandingsForm.teamId),
+      {
+        teamId: manualStandingsForm.teamId,
+        teamName: team?.name || existing?.teamName || "Takım",
+        teamLogo: team?.logoUrl || existing?.teamLogo || "",
+        points: pts,
+        kills,
+        tournamentsPlayed: played,
+        manualOverride: true,
+        updatedAt: Date.now(),
+      },
+      { merge: true }
+    );
+    notify("Genel puan tablosu güncellendi.");
   };
 
   const openDmWith = (targetUid) => {
@@ -1098,6 +1204,7 @@ export default function App() {
         captainTag: capTag,
         members: [user.uid],
         awards: [],
+        lastIdentityChangeAt: 0,
         createdAt: Date.now(),
       });
       await setDoc(doc(db, "users", user.uid), { teamId: ref.id, gamerTag: capTag }, { merge: true });
@@ -1106,6 +1213,47 @@ export default function App() {
       setNewTeamBio("");
       setActiveTab("myteam");
       notify("Takım kuruldu!");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveTeamSettings = async (e) => {
+    e.preventDefault();
+    if (!myTeam || !isCaptain) return;
+    const nextName = (teamEditName || "").trim() || myTeam.name;
+    const nextLogo = teamEditLogo || "";
+    const nextBio = (teamEditBio || "").trim();
+
+    const identityChanged =
+      nextName !== (myTeam.name || "") || nextLogo !== (myTeam.logoUrl || "");
+    const now = Date.now();
+    const lastChange = Number(myTeam.lastIdentityChangeAt || 0);
+
+    if (identityChanged && now - lastChange < ONE_WEEK_MS) {
+      const remainingDays = Math.ceil((ONE_WEEK_MS - (now - lastChange)) / (24 * 60 * 60 * 1000));
+      return notify(
+        `Takım adı ve logosu haftada 1 değiştirilebilir. ${remainingDays} gün sonra tekrar deneyin.`,
+        "err"
+      );
+    }
+
+    setBusy(true);
+    try {
+      const patch = { bio: nextBio };
+      if (identityChanged) {
+        patch.name = nextName;
+        patch.logoUrl = nextLogo;
+        patch.lastIdentityChangeAt = now;
+      }
+      await updateDoc(doc(db, "teams", myTeam.id), patch);
+      notify(
+        identityChanged
+          ? "Takım adı, logosu ve açıklaması güncellendi."
+          : "Takım açıklaması güncellendi."
+      );
+    } catch (err) {
+      notify(`Güncellenemedi (${err.code || "hata"})`, "err");
     } finally {
       setBusy(false);
     }
@@ -1133,14 +1281,6 @@ export default function App() {
     await updateDoc(doc(db, "teams", myTeam.id), { members: arrayRemove(memberId) });
     await setDoc(doc(db, "users", memberId), { teamId: null }, { merge: true });
     notify("Oyuncu takımdan çıkarıldı.");
-  };
-
-  const updateTeamLogoFile = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file || !myTeam || !isCaptain) return;
-    const dataUrl = await fileToCompressedDataUrl(file);
-    await updateDoc(doc(db, "teams", myTeam.id), { logoUrl: dataUrl });
-    notify("Takım logosu güncellendi.");
   };
 
   const deleteTeam = async (team) => {
@@ -1191,14 +1331,15 @@ export default function App() {
           const data = snap.data();
           const currentList = Array.isArray(data.approvedTeams) ? data.approvedTeams : [];
           const exists = currentList.some((t) => t.teamId === reg.teamId);
+          const liveTeam = teams.find((t) => t.id === reg.teamId);
           const nextList = exists
             ? currentList
             : [
                 ...currentList,
                 {
                   teamId: reg.teamId,
-                  teamName: reg.teamName,
-                  teamLogo: safeLogoForResult(reg.teamLogo),
+                  teamName: liveTeam?.name || reg.teamName,
+                  teamLogo: safeLogoForResult(liveTeam?.logoUrl || reg.teamLogo),
                   captainTag: reg.captainTag || "",
                   approvedAt: Date.now(),
                 },
@@ -1228,6 +1369,30 @@ export default function App() {
 
   const deleteTournament = async (tourId) => {
     if (!isAdmin) return;
+    const tour = tournaments.find((t) => t.id === tourId);
+    // Silinmeden önce bitmiş turnuva puanlarını overallStandings içinde garantiye al
+    if (tour?.status === "finished" && Array.isArray(tour.results)) {
+      for (const r of tour.results) {
+        if (!r?.teamId) continue;
+        const existing = overallStandingsDocs.find((d) => (d.teamId || d.id) === r.teamId);
+        if (!existing) {
+          const liveTeam = teams.find((tm) => tm.id === r.teamId);
+          await setDoc(
+            doc(db, "overallStandings", r.teamId),
+            {
+              teamId: r.teamId,
+              teamName: liveTeam?.name || r.teamName || "Takım",
+              teamLogo: liveTeam?.logoUrl || r.teamLogo || "",
+              points: Number(r.points || 0),
+              kills: Number(r.kills || 0),
+              tournamentsPlayed: 1,
+              updatedAt: Date.now(),
+            },
+            { merge: true }
+          ).catch(() => {});
+        }
+      }
+    }
     const relatedRegs = registrations.filter((r) => r.tournamentId === tourId);
     for (const r of relatedRegs) await deleteDoc(doc(db, "registrations", r.id)).catch(() => {});
     await deleteDoc(doc(db, "tournaments", tourId));
@@ -1235,7 +1400,7 @@ export default function App() {
       setInspectedTournamentId(null);
       setActiveTab("tournaments");
     }
-    notify("Turnuva silindi.");
+    notify("Turnuva silindi (genel puanlar korundu).");
   };
 
   const deleteNews = async (newsId) => {
@@ -1368,6 +1533,15 @@ export default function App() {
   const activeSlide = homeSlides[slideIndex] || null;
   const displaySiteName = (homeConfig.siteName || `${homeConfig.brandTitle} ${homeConfig.brandAccent}`).trim();
 
+  const canChangeTeamIdentity =
+    !myTeam || Date.now() - Number(myTeam.lastIdentityChangeAt || 0) >= ONE_WEEK_MS;
+  const remainingIdentityDays = myTeam
+    ? Math.max(
+        0,
+        Math.ceil((ONE_WEEK_MS - (Date.now() - Number(myTeam.lastIdentityChangeAt || 0))) / (24 * 60 * 60 * 1000))
+      )
+    : 0;
+
   const renderFriendCard = (u) => {
     const tag = u.gamerTag || fallbackTagFromUid(u.id);
     const isFriend = myFriends.includes(u.id);
@@ -1469,7 +1643,7 @@ export default function App() {
             <img
               src={homeConfig.brandLogoUrl || makeAvatar(homeConfig.brandBadge)}
               alt=""
-              className="w-9 h-9 rounded-lg object-cover border border-amber-400/30"
+              className="w-9 h-9 rounded-lg object-cover"
             />
           </button>
 
@@ -1491,7 +1665,7 @@ export default function App() {
                     <img
                       src={item.logoUrl}
                       alt=""
-                      className="w-4 h-4 rounded object-cover border border-amber-400/40"
+                      className="w-4 h-4 rounded object-cover"
                     />
                   ) : (
                     <Icon className="w-3.5 h-3.5" />
@@ -1610,7 +1784,7 @@ export default function App() {
                 <h2 className="text-base md:text-lg font-black text-amber-300 flex items-center gap-2">
                   <Trophy className="w-5 h-5" /> Genel Takım Sıralaması
                 </h2>
-                <span className="text-xs text-slate-400">Tüm bitmiş turnuvaların toplamı</span>
+                <span className="text-xs text-slate-400">Kalıcı genel puan tablosu</span>
               </div>
 
               {overallTeamStandings.length === 0 ? (
@@ -1929,7 +2103,7 @@ export default function App() {
                   <img
                     src={inspectedTeam.logoUrl || makeAvatar(inspectedTeam.name)}
                     alt=""
-                    className="w-20 h-20 rounded-2xl object-cover border border-amber-400/30"
+                    className="w-20 h-20 rounded-2xl object-cover"
                   />
                   <div>
                     <h1 className="text-2xl font-black">{inspectedTeam.name}</h1>
@@ -2027,15 +2201,9 @@ export default function App() {
               </div>
               <div className="flex gap-2">
                 {isCaptain ? (
-                  <>
-                    <label className={`px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer ${btnAnim}`}>
-                      Logo Değiştir
-                      <input type="file" accept="image/*" className="hidden" onChange={updateTeamLogoFile} />
-                    </label>
-                    <button onClick={() => deleteTeam(myTeam)} className={`px-3 py-2 rounded-xl bg-red-600/20 border border-red-500/40 text-red-200 text-xs ${btnAnim}`}>
-                      Takımı Sil
-                    </button>
-                  </>
+                  <button onClick={() => deleteTeam(myTeam)} className={`px-3 py-2 rounded-xl bg-red-600/20 border border-red-500/40 text-red-200 text-xs ${btnAnim}`}>
+                    Takımı Sil
+                  </button>
                 ) : (
                   <button onClick={leaveTeam} className={`px-3 py-2 rounded-xl bg-red-600/20 border border-red-500/40 text-red-200 text-xs ${btnAnim}`}>
                     Ayrıl
@@ -2043,6 +2211,47 @@ export default function App() {
                 )}
               </div>
             </div>
+
+            {isCaptain && (
+              <form onSubmit={saveTeamSettings} className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold text-amber-300 uppercase tracking-wider">Takımı Düzenle</h3>
+                  <span className="text-[11px] text-slate-400">
+                    {canChangeTeamIdentity
+                      ? "İsim ve logo değişikliği aktif (haftada 1)"
+                      : `İsim/logo hakkı ${remainingIdentityDays} gün sonra açılır`}
+                  </span>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  <input
+                    value={teamEditName}
+                    onChange={(e) => setTeamEditName(e.target.value)}
+                    disabled={!canChangeTeamIdentity}
+                    placeholder="Takım adı"
+                    className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm disabled:opacity-50"
+                  />
+                  <label className={`px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs flex items-center gap-2 ${canChangeTeamIdentity ? "cursor-pointer" : "opacity-50 cursor-not-allowed"} ${btnAnim}`}>
+                    <Upload className="w-3.5 h-3.5" /> {teamEditLogo ? "Logo Seçildi" : "Logo Değiştir"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={!canChangeTeamIdentity}
+                      className="hidden"
+                      onChange={(e) => handleImagePick(e, setTeamEditLogo, 320)}
+                    />
+                  </label>
+                </div>
+                <textarea
+                  value={teamEditBio}
+                  onChange={(e) => setTeamEditBio(e.target.value)}
+                  placeholder="Takım açıklaması (istediğin zaman değiştirebilirsin)"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm"
+                />
+                <button disabled={busy} className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 ${btnAnim}`}>
+                  <Save className="w-4 h-4" /> Kaydet
+                </button>
+              </form>
+            )}
 
             {isCaptain && myTeamApplications.length > 0 && (
               <div className="space-y-2">
@@ -2282,16 +2491,22 @@ export default function App() {
                           <p className="text-[11px] font-bold text-amber-300 uppercase tracking-wider">
                             Turnuva Sonuçları
                           </p>
-                          {results.map((r, idx) => (
-                            <div key={r.teamId} className="flex items-center justify-between text-xs">
-                              <span className="truncate">
-                                <strong className="text-amber-300">{idx + 1}.</strong> {r.teamName}
-                              </span>
-                              <span className="shrink-0 font-bold text-white">
-                                {r.points} P <span className="text-[10px] font-normal text-slate-400">({r.kills} Kill)</span>
-                              </span>
-                            </div>
-                          ))}
+                          {results.map((r, idx) => {
+                            const liveTeam = teams.find((x) => x.id === r.teamId);
+                            const logo = liveTeam?.logoUrl || r.teamLogo || makeAvatar(liveTeam?.name || r.teamName);
+                            return (
+                              <div key={r.teamId} className="flex items-center justify-between text-xs gap-2">
+                                <span className="flex items-center gap-2 truncate">
+                                  <strong className="text-amber-300">{idx + 1}.</strong>
+                                  <img src={logo} alt="" className="w-5 h-5 rounded object-cover shrink-0" />
+                                  <span className="truncate">{liveTeam?.name || r.teamName}</span>
+                                </span>
+                                <span className="shrink-0 font-bold text-white">
+                                  {r.points} P <span className="text-[10px] font-normal text-slate-400">({r.kills} Kill)</span>
+                                </span>
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -2390,35 +2605,39 @@ export default function App() {
                     <p className="text-xs text-slate-400">Sonuç tablosu bulunmuyor.</p>
                   ) : (
                     <div className="space-y-2">
-                      {results.map((r, idx) => (
-                        <div
-                          key={r.teamId}
-                          onClick={() => openTeamPage(r.teamId)}
-                          className={`flex items-center justify-between bg-slate-950 border border-slate-800 rounded-2xl px-4 py-3 ${btnAnim}`}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span
-                              className={`w-8 h-8 rounded-xl font-black text-sm flex items-center justify-center shrink-0 ${
-                                idx === 0
-                                  ? "bg-amber-400 text-slate-950"
-                                  : idx === 1
-                                  ? "bg-slate-300 text-slate-950"
-                                  : idx === 2
-                                  ? "bg-amber-700 text-amber-100"
-                                  : "bg-slate-800 text-slate-300"
-                              }`}
-                            >
-                              {idx + 1}.
-                            </span>
-                            <img src={r.teamLogo || makeAvatar(r.teamName)} alt="" className="w-9 h-9 rounded-xl object-cover shrink-0" />
-                            <span className="font-bold text-sm truncate">{r.teamName}</span>
+                      {results.map((r, idx) => {
+                        const liveTeam = teams.find((x) => x.id === r.teamId);
+                        const logo = liveTeam?.logoUrl || r.teamLogo || makeAvatar(liveTeam?.name || r.teamName);
+                        return (
+                          <div
+                            key={r.teamId}
+                            onClick={() => openTeamPage(r.teamId)}
+                            className={`flex items-center justify-between bg-slate-950 border border-slate-800 rounded-2xl px-4 py-3 ${btnAnim}`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span
+                                className={`w-8 h-8 rounded-xl font-black text-sm flex items-center justify-center shrink-0 ${
+                                  idx === 0
+                                    ? "bg-amber-400 text-slate-950"
+                                    : idx === 1
+                                    ? "bg-slate-300 text-slate-950"
+                                    : idx === 2
+                                    ? "bg-amber-700 text-amber-100"
+                                    : "bg-slate-800 text-slate-300"
+                                }`}
+                              >
+                                {idx + 1}.
+                              </span>
+                              <img src={logo} alt="" className="w-9 h-9 rounded-xl object-cover shrink-0" />
+                              <span className="font-bold text-sm truncate">{liveTeam?.name || r.teamName}</span>
+                            </div>
+                            <div className="flex items-baseline gap-2 shrink-0">
+                              <span className="text-base font-black text-amber-300">{r.points} P</span>
+                              <span className="text-[11px] text-slate-400">({r.kills} Kill)</span>
+                            </div>
                           </div>
-                          <div className="flex items-baseline gap-2 shrink-0">
-                            <span className="text-base font-black text-amber-300">{r.points} P</span>
-                            <span className="text-[11px] text-slate-400">({r.kills} Kill)</span>
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </section>
@@ -2510,20 +2729,24 @@ export default function App() {
                     {approvedTeams.length === 0 ? (
                       <p className="text-xs text-slate-400">Henüz onaylanan takım yok.</p>
                     ) : (
-                      approvedTeams.map((item, idx) => (
-                        <div key={item.teamId} className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-2xl px-4 py-3 text-xs">
-                          <div
-                            onClick={() => openTeamPage(item.teamId)}
-                            className={`flex items-center gap-3 ${btnAnim}`}
-                          >
-                            <span className="w-7 h-7 rounded-lg bg-amber-400/15 text-amber-300 font-black flex items-center justify-center">
-                              {idx + 1}
-                            </span>
-                            <img src={item.teamLogo || makeAvatar(item.teamName)} alt="" className="w-8 h-8 rounded-lg object-cover" />
-                            <span className="font-bold text-sm text-white">{item.teamName}</span>
+                      approvedTeams.map((item, idx) => {
+                        const liveTeam = teams.find((x) => x.id === item.teamId);
+                        const logo = liveTeam?.logoUrl || item.teamLogo || makeAvatar(liveTeam?.name || item.teamName);
+                        return (
+                          <div key={item.teamId} className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-2xl px-4 py-3 text-xs">
+                            <div
+                              onClick={() => openTeamPage(item.teamId)}
+                              className={`flex items-center gap-3 ${btnAnim}`}
+                            >
+                              <span className="w-7 h-7 rounded-lg bg-amber-400/15 text-amber-300 font-black flex items-center justify-center">
+                                {idx + 1}
+                              </span>
+                              <img src={logo} alt="" className="w-8 h-8 rounded-lg object-cover" />
+                              <span className="font-bold text-sm text-white">{liveTeam?.name || item.teamName}</span>
+                            </div>
                           </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 </div>
@@ -2763,6 +2986,7 @@ export default function App() {
             <div className="flex flex-wrap gap-1.5">
               {[
                 { id: "home", label: "Ana Sayfa" },
+                { id: "standings", label: "Genel Puan" },
                 { id: "slides", label: "Slaytlar" },
                 { id: "news", label: "Haberler" },
                 { id: "tournaments", label: "Turnuvalar" },
@@ -2774,6 +2998,87 @@ export default function App() {
                 </button>
               ))}
             </div>
+
+            {adminSubTab === "standings" && (
+              <div className="space-y-4">
+                <form onSubmit={saveManualStandingsRow} className="grid sm:grid-cols-5 gap-2">
+                  <select
+                    value={manualStandingsForm.teamId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      const found = overallStandings.find((r) => r.teamId === id);
+                      setManualStandingsForm({
+                        teamId: id,
+                        points: found ? String(found.points) : "0",
+                        kills: found ? String(found.kills) : "0",
+                        tournamentsPlayed: found ? String(found.tournamentsPlayed) : "1",
+                      });
+                    }}
+                    className="sm:col-span-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                  >
+                    <option value="">Takım seçin...</option>
+                    {teams.map((t) => (
+                      <option key={t.id} value={t.id}>{t.name}</option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    value={manualStandingsForm.points}
+                    onChange={(e) => setManualStandingsForm({ ...manualStandingsForm, points: e.target.value })}
+                    placeholder="Puan"
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    value={manualStandingsForm.kills}
+                    onChange={(e) => setManualStandingsForm({ ...manualStandingsForm, kills: e.target.value })}
+                    placeholder="Kill"
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                  />
+                  <button className={`px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs ${btnAnim}`}>
+                    Kaydet
+                  </button>
+                </form>
+
+                <div className="space-y-2">
+                  {overallTeamStandings.map((row, idx) => (
+                    <div key={row.teamId} className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3 rounded-xl text-xs">
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-amber-300 font-bold">{idx + 1}.</span>
+                        <img src={row.teamLogo || makeAvatar(row.teamName)} alt="" className="w-7 h-7 rounded object-cover" />
+                        <span className="font-semibold">{row.teamName}</span>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="font-bold text-amber-300">{row.points} P · {row.kills} Kill</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setManualStandingsForm({
+                              teamId: row.teamId,
+                              points: String(row.points),
+                              kills: String(row.kills),
+                              tournamentsPlayed: String(row.tournamentsPlayed || 1),
+                            })
+                          }
+                          className="text-amber-300 hover:underline"
+                        >
+                          Düzenle
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteDoc(doc(db, "overallStandings", row.teamId))}
+                          className="text-red-300"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {adminSubTab === "home" && (
               <form
@@ -3167,12 +3472,13 @@ export default function App() {
                 <p className="text-xs text-slate-400">Bu turnuvada onaylı takım bulunmuyor.</p>
               ) : (
                 (scoringTournament.approvedTeams || []).map((tm) => {
+                  const liveTeam = teams.find((x) => x.id === tm.teamId);
                   const draft = scoreDrafts[tm.teamId] || { points: "0", kills: "0" };
                   return (
                     <div key={tm.teamId} className="flex flex-wrap items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <img src={tm.teamLogo || makeAvatar(tm.teamName)} alt="" className="w-8 h-8 rounded-lg object-cover" />
-                        <span className="text-sm font-bold truncate">{tm.teamName}</span>
+                        <img src={liveTeam?.logoUrl || tm.teamLogo || makeAvatar(liveTeam?.name || tm.teamName)} alt="" className="w-8 h-8 rounded-lg object-cover" />
+                        <span className="text-sm font-bold truncate">{liveTeam?.name || tm.teamName}</span>
                       </div>
                       <div className="flex items-center gap-2">
                         <label className="text-[11px] text-slate-400 flex items-center gap-1">
