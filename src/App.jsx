@@ -57,6 +57,8 @@ import {
   Eraser,
   UserPlus,
   ExternalLink,
+  Pencil,
+  Swords,
 } from "lucide-react";
 import { auth, db, ADMIN_EMAIL } from "./firebase";
 
@@ -245,6 +247,7 @@ export default function App() {
   const [marketFilter, setMarketFilter] = useState("ALL");
   const [selectedNewsId, setSelectedNewsId] = useState(null);
   const [inspectedTournamentId, setInspectedTournamentId] = useState(null);
+  const [detailViewMode, setDetailViewMode] = useState("auto"); // "auto" | "registration" | "matchday"
   const [inspectedTeamId, setInspectedTeamId] = useState(null);
   const [inspectedUserId, setInspectedUserId] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -272,18 +275,37 @@ export default function App() {
   const [adminSubTab, setAdminSubTab] = useState("home");
   const [homeForm, setHomeForm] = useState(DEFAULT_HOME);
   const [homeConfigLoaded, setHomeConfigLoaded] = useState(false);
+
+  // Slides create & edit
   const [slideTitleInput, setSlideTitleInput] = useState("");
   const [slideLinkTab, setSlideLinkTab] = useState("tournaments");
   const [slideImgData, setSlideImgData] = useState("");
+  const [editingSlideId, setEditingSlideId] = useState(null);
+  const [editSlideForm, setEditSlideForm] = useState({ title: "", linkTab: "tournaments", imageUrl: "" });
 
+  // News create & edit
   const [newsTitle, setNewsTitle] = useState("");
   const [newsBody, setNewsBody] = useState("");
   const [newsImgData, setNewsImgData] = useState("");
+  const [editingNewsId, setEditingNewsId] = useState(null);
+  const [editNewsForm, setEditNewsForm] = useState({ title: "", body: "", imageUrl: "" });
+
+  // Tournaments create & edit
   const [tourTitle, setTourTitle] = useState("");
   const [tourDate, setTourDate] = useState("");
   const [tourPrize, setTourPrize] = useState("");
   const [tourRules, setTourRules] = useState("");
   const [tourImgData, setTourImgData] = useState("");
+  const [editingTourId, setEditingTourId] = useState(null);
+  const [editTourForm, setEditTourForm] = useState({
+    title: "",
+    date: "",
+    prize: "",
+    rules: "",
+    imageUrl: "",
+    mode: "registration",
+    matchDayInfo: "",
+  });
 
   const notify = (msg, type = "ok") => {
     setNotice({ msg, type });
@@ -469,7 +491,6 @@ export default function App() {
     return () => clearInterval(timer);
   }, [homeSlides.length]);
 
-  // Mark active DM thread as seen
   useEffect(() => {
     if (!user || activeTab !== "chat" || chatChannel !== "dm" || !dmPeerId) return;
     const key = `${user.uid}__${dmThreadKey(user.uid, dmPeerId)}`;
@@ -605,6 +626,11 @@ export default function App() {
     setDmPeerId(targetUid);
     setChatChannel("dm");
     setActiveTab("chat");
+  };
+
+  const openTournamentDetail = (tour) => {
+    setInspectedTournamentId(tour.id);
+    setDetailViewMode("auto");
   };
 
   const currentClearKey = useMemo(() => {
@@ -949,6 +975,11 @@ export default function App() {
 
   const registerForTournament = async (tour) => {
     if (!user || !myTeam || !isCaptain) return notify("Sadece kaptanlar kayıt olabilir.", "err");
+    if ((tour.mode || "registration") === "matchday") {
+      return notify("Bu turnuva maç günü modunda, kayıt kapalı.", "err");
+    }
+    const isApproved = (tour.approvedTeams || []).some((t) => t.teamId === myTeam.id);
+    if (isApproved) return notify("Takımınız bu turnuvada zaten onaylı.", "err");
     const exists = registrations.find(
       (r) => r.tournamentId === tour.id && r.teamId === myTeam.id && r.status === "pending"
     );
@@ -959,6 +990,7 @@ export default function App() {
         tournamentTitle: tour.title,
         teamId: myTeam.id,
         teamName: myTeam.name,
+        teamLogo: myTeam.logoUrl || "",
         captainId: user.uid,
         captainTag: currentProfile?.gamerTag || fallbackTagFromUid(user.uid),
         status: "pending",
@@ -970,13 +1002,53 @@ export default function App() {
     }
   };
 
-  const decideTournamentRegistration = async (regId, approve) => {
+  const decideTournamentRegistration = async (reg, approve) => {
     try {
-      await deleteDoc(doc(db, "registrations", regId));
-      notify(approve ? "Takım onaylandı ve başvuru kapatıldı." : "Başvuru reddedildi.");
+      if (approve) {
+        const tourRef = doc(db, "tournaments", reg.tournamentId);
+        const snap = await getDoc(tourRef);
+        if (snap.exists()) {
+          const data = snap.data();
+          const currentList = Array.isArray(data.approvedTeams) ? data.approvedTeams : [];
+          const exists = currentList.some((t) => t.teamId === reg.teamId);
+          const nextList = exists
+            ? currentList
+            : [
+                ...currentList,
+                {
+                  teamId: reg.teamId,
+                  teamName: reg.teamName,
+                  teamLogo: reg.teamLogo || "",
+                  captainTag: reg.captainTag || "",
+                  approvedAt: Date.now(),
+                },
+              ];
+          await updateDoc(tourRef, { approvedTeams: nextList });
+        }
+        notify(`${reg.teamName} onaylandı ve turnuva kadrosuna eklendi.`);
+      } else {
+        notify("Başvuru reddedildi.");
+      }
+      await deleteDoc(doc(db, "registrations", reg.id));
     } catch (err) {
       notify(`İşlem başarısız (${err.code || "hata"})`, "err");
     }
+  };
+
+  const removeApprovedTeam = async (tourId, teamId) => {
+    if (!isAdmin) return;
+    const tour = tournaments.find((t) => t.id === tourId);
+    if (!tour) return;
+    const nextList = (tour.approvedTeams || []).filter((t) => t.teamId !== teamId);
+    await updateDoc(doc(db, "tournaments", tourId), { approvedTeams: nextList });
+    notify("Onaylı takım listeden çıkarıldı.");
+  };
+
+  const toggleTournamentMode = async (tour) => {
+    if (!isAdmin) return;
+    const nextMode = (tour.mode || "registration") === "matchday" ? "registration" : "matchday";
+    await updateDoc(doc(db, "tournaments", tour.id), { mode: nextMode });
+    notify(nextMode === "matchday" ? "Turnuva maç günü moduna geçti." : "Turnuva kayıt moduna alındı.");
   };
 
   const deleteTournament = async (tourId) => {
@@ -1116,6 +1188,11 @@ export default function App() {
   ];
 
   const activeSlide = homeSlides[slideIndex] || null;
+
+  const effectiveDetailMode =
+    detailViewMode === "auto"
+      ? (inspectedTournament?.mode || "registration")
+      : detailViewMode;
 
   return (
     <div className="min-h-screen bg-[#070B12] text-slate-100 relative overflow-x-hidden">
@@ -1668,27 +1745,49 @@ export default function App() {
         {activeTab === "tournaments" && (
           <div className="grid sm:grid-cols-2 gap-4">
             {tournaments.map((t) => {
+              const approvedTeams = Array.isArray(t.approvedTeams) ? t.approvedTeams : [];
+              const isApproved = !!(myTeam && approvedTeams.some((item) => item.teamId === myTeam.id));
               const pendingReg = myTeam
                 ? registrations.find((r) => r.tournamentId === t.id && r.teamId === myTeam.id && r.status === "pending")
                 : null;
+              const isMatchDay = (t.mode || "registration") === "matchday";
+
               return (
                 <div key={t.id} className="bg-[#0E1525] border border-slate-800 rounded-2xl overflow-hidden">
                   {t.imageUrl && <img src={t.imageUrl} alt="" className="w-full h-40 object-cover" />}
                   <div className="p-4 space-y-2.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <h3 className="font-bold">{t.title}</h3>
-                      {pendingReg && (
-                        <span className="text-[11px] px-2 py-0.5 rounded-full border bg-amber-500/15 text-amber-300 border-amber-400/30">
-                          Beklemede
-                        </span>
-                      )}
+                      <span
+                        className={`text-[11px] px-2.5 py-0.5 rounded-full border font-semibold ${
+                          isMatchDay
+                            ? "bg-rose-500/15 text-rose-200 border-rose-400/40"
+                            : "bg-sky-500/15 text-sky-200 border-sky-400/40"
+                        }`}
+                      >
+                        {isMatchDay ? "Maç Günü" : "Kayıt Açık"}
+                      </span>
                     </div>
-                    <p className="text-xs text-slate-400">{t.date} · {t.prize}</p>
-                    <div className="flex gap-2">
-                      <button onClick={() => setInspectedTournamentId(t.id)} className={`px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs ${btnAnim}`}>Detay</button>
-                      {isCaptain && !pendingReg && (
-                        <button onClick={() => registerForTournament(t)} className={`px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>Başvur</button>
-                      )}
+                    <p className="text-xs text-slate-400">
+                      {t.date} · {t.prize} · {approvedTeams.length} Onaylı Takım
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button onClick={() => openTournamentDetail(t)} className={`px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs ${btnAnim}`}>
+                        Detay
+                      </button>
+                      {isApproved ? (
+                        <span className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-xs font-semibold flex items-center gap-1">
+                          <CheckCircle className="w-3.5 h-3.5" /> Onaylandı
+                        </span>
+                      ) : pendingReg ? (
+                        <span className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold">
+                          Başvuru Beklemede
+                        </span>
+                      ) : isCaptain && !isMatchDay ? (
+                        <button onClick={() => registerForTournament(t)} className={`px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>
+                          Başvur
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 </div>
@@ -1997,13 +2096,61 @@ export default function App() {
                   </label>
                   <button className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>Ekle</button>
                 </form>
+
+                {editingSlideId && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      await updateDoc(doc(db, "homeSlides", editingSlideId), {
+                        title: editSlideForm.title.trim() || "Vitrin",
+                        linkTab: editSlideForm.linkTab || "tournaments",
+                        imageUrl: editSlideForm.imageUrl,
+                      });
+                      setEditingSlideId(null);
+                      notify("Slayt güncellendi.");
+                    }}
+                    className="bg-slate-950 border border-amber-400/40 rounded-2xl p-4 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-amber-300">Slayt Düzenle</span>
+                      <button type="button" onClick={() => setEditingSlideId(null)}><X className="w-4 h-4" /></button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <input value={editSlideForm.title} onChange={(e) => setEditSlideForm({ ...editSlideForm, title: e.target.value })} className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm flex-1" />
+                      <select value={editSlideForm.linkTab} onChange={(e) => setEditSlideForm({ ...editSlideForm, linkTab: e.target.value })} className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs">
+                        <option value="tournaments">Turnuvalar</option>
+                        <option value="teams">Takımlar</option>
+                        <option value="market">İlanlar</option>
+                        <option value="news">Haberler</option>
+                      </select>
+                      <label className={`px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer ${btnAnim}`}>
+                        Görsel Değiştir
+                        <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImagePick(e, (url) => setEditSlideForm((p) => ({ ...p, imageUrl: url })), 760)} />
+                      </label>
+                      <button className={`px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs ${btnAnim}`}>Kaydet</button>
+                    </div>
+                  </form>
+                )}
+
                 {homeSlides.map((s) => (
                   <div key={s.id} className="flex items-center justify-between bg-slate-950 p-2.5 rounded-xl text-xs">
                     <div className="flex items-center gap-2.5">
                       {s.imageUrl && <img src={s.imageUrl} alt="" className="w-12 h-8 rounded object-cover" />}
                       <span>{s.title} <span className="text-slate-400">({s.linkTab || "tournaments"})</span></span>
                     </div>
-                    <button onClick={() => deleteDoc(doc(db, "homeSlides", s.id))} className="text-red-300"><Trash2 className="w-4 h-4" /></button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => {
+                          setEditingSlideId(s.id);
+                          setEditSlideForm({ title: s.title || "", linkTab: s.linkTab || "tournaments", imageUrl: s.imageUrl || "" });
+                        }}
+                        className="text-amber-300"
+                        title="Düzenle"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button onClick={() => deleteDoc(doc(db, "homeSlides", s.id))} className="text-red-300"><Trash2 className="w-4 h-4" /></button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -2037,13 +2184,56 @@ export default function App() {
                     <button className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>Yayınla</button>
                   </div>
                 </form>
+
+                {editingNewsId && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      await updateDoc(doc(db, "news", editingNewsId), {
+                        title: editNewsForm.title.trim(),
+                        body: editNewsForm.body.trim(),
+                        imageUrl: editNewsForm.imageUrl,
+                      });
+                      setEditingNewsId(null);
+                      notify("Haber güncellendi.");
+                    }}
+                    className="bg-slate-950 border border-amber-400/40 rounded-2xl p-4 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-amber-300">Haber Düzenle</span>
+                      <button type="button" onClick={() => setEditingNewsId(null)}><X className="w-4 h-4" /></button>
+                    </div>
+                    <input value={editNewsForm.title} onChange={(e) => setEditNewsForm({ ...editNewsForm, title: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm" />
+                    <textarea value={editNewsForm.body} onChange={(e) => setEditNewsForm({ ...editNewsForm, body: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm" />
+                    <div className="flex gap-2">
+                      <label className={`px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer ${btnAnim}`}>
+                        Görsel Değiştir
+                        <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImagePick(e, (url) => setEditNewsForm((p) => ({ ...p, imageUrl: url })), 680)} />
+                      </label>
+                      <button className={`px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs ${btnAnim}`}>Kaydet</button>
+                    </div>
+                  </form>
+                )}
+
                 {news.map((n) => (
                   <div key={n.id} className="flex items-center justify-between bg-slate-950 p-3 rounded-xl text-xs">
                     <div className="flex items-center gap-2.5">
                       {n.imageUrl && <img src={n.imageUrl} alt="" className="w-12 h-8 rounded object-cover" />}
                       <span>{n.title}</span>
                     </div>
-                    <button onClick={() => deleteNews(n.id)} className="text-red-300"><Trash2 className="w-4 h-4" /></button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => {
+                          setEditingNewsId(n.id);
+                          setEditNewsForm({ title: n.title || "", body: n.body || "", imageUrl: n.imageUrl || "" });
+                        }}
+                        className="text-amber-300"
+                        title="Düzenle"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button onClick={() => deleteNews(n.id)} className="text-red-300"><Trash2 className="w-4 h-4" /></button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -2061,6 +2251,9 @@ export default function App() {
                       prize: tourPrize.trim(),
                       rules: tourRules.trim(),
                       imageUrl: tourImgData,
+                      mode: "registration",
+                      approvedTeams: [],
+                      matchDayInfo: "",
                       createdAt: Date.now(),
                     });
                     setTourTitle(""); setTourDate(""); setTourPrize(""); setTourRules(""); setTourImgData("");
@@ -2078,10 +2271,80 @@ export default function App() {
                   </label>
                   <button className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>Oluştur</button>
                 </form>
+
+                {editingTourId && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      await updateDoc(doc(db, "tournaments", editingTourId), {
+                        title: editTourForm.title.trim(),
+                        date: editTourForm.date.trim(),
+                        prize: editTourForm.prize.trim(),
+                        rules: editTourForm.rules.trim(),
+                        imageUrl: editTourForm.imageUrl,
+                        mode: editTourForm.mode || "registration",
+                        matchDayInfo: editTourForm.matchDayInfo || "",
+                      });
+                      setEditingTourId(null);
+                      notify("Turnuva güncellendi.");
+                    }}
+                    className="bg-slate-950 border border-amber-400/40 rounded-2xl p-4 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-amber-300">Turnuva Düzenle</span>
+                      <button type="button" onClick={() => setEditingTourId(null)}><X className="w-4 h-4" /></button>
+                    </div>
+                    <div className="grid sm:grid-cols-2 gap-2">
+                      <input value={editTourForm.title} onChange={(e) => setEditTourForm({ ...editTourForm, title: e.target.value })} placeholder="Turnuva adı" className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm" />
+                      <input value={editTourForm.date} onChange={(e) => setEditTourForm({ ...editTourForm, date: e.target.value })} placeholder="Tarih" className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm" />
+                      <input value={editTourForm.prize} onChange={(e) => setEditTourForm({ ...editTourForm, prize: e.target.value })} placeholder="Ödül" className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm" />
+                      <select value={editTourForm.mode} onChange={(e) => setEditTourForm({ ...editTourForm, mode: e.target.value })} className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs">
+                        <option value="registration">Kayıt Modu</option>
+                        <option value="matchday">Maç Günü Modu</option>
+                      </select>
+                    </div>
+                    <input value={editTourForm.rules} onChange={(e) => setEditTourForm({ ...editTourForm, rules: e.target.value })} placeholder="Kurallar" className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm" />
+                    <textarea value={editTourForm.matchDayInfo} onChange={(e) => setEditTourForm({ ...editTourForm, matchDayInfo: e.target.value })} placeholder="Maç günü notları / lobi bilgisi / fikstür" className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm" />
+                    <div className="flex gap-2">
+                      <label className={`px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer ${btnAnim}`}>
+                        Afiş Değiştir
+                        <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImagePick(e, (url) => setEditTourForm((p) => ({ ...p, imageUrl: url })), 680)} />
+                      </label>
+                      <button className={`px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs ${btnAnim}`}>Kaydet</button>
+                    </div>
+                  </form>
+                )}
+
                 {tournaments.map((t) => (
-                  <div key={t.id} className="flex items-center justify-between bg-slate-950 p-3 rounded-xl text-xs">
-                    <span>{t.title}</span>
-                    <button onClick={() => deleteTournament(t.id)} className="text-red-300"><Trash2 className="w-4 h-4" /></button>
+                  <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3 rounded-xl text-xs">
+                    <div>
+                      <span className="font-semibold">{t.title}</span>
+                      <span className="text-slate-400"> · {(t.mode || "registration") === "matchday" ? "Maç Günü" : "Kayıt"} · {(t.approvedTeams || []).length} Takım</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button onClick={() => toggleTournamentMode(t)} className="px-2.5 py-1 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200">
+                        {(t.mode || "registration") === "matchday" ? "Kayda Al" : "Maç Günü"}
+                      </button>
+                      <button
+                        onClick={() => {
+                          setEditingTourId(t.id);
+                          setEditTourForm({
+                            title: t.title || "",
+                            date: t.date || "",
+                            prize: t.prize || "",
+                            rules: t.rules || "",
+                            imageUrl: t.imageUrl || "",
+                            mode: t.mode || "registration",
+                            matchDayInfo: t.matchDayInfo || "",
+                          });
+                        }}
+                        className="text-amber-300"
+                        title="Düzenle"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button onClick={() => deleteTournament(t.id)} className="text-red-300"><Trash2 className="w-4 h-4" /></button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -2096,8 +2359,8 @@ export default function App() {
                     <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3 rounded-xl text-xs">
                       <span><b>{r.teamName}</b> · {r.tournamentTitle}</span>
                       <div className="flex gap-1.5">
-                        <button onClick={() => decideTournamentRegistration(r.id, true)} className="px-2.5 py-1 rounded bg-emerald-600 text-white flex items-center gap-1"><CheckCircle className="w-3.5 h-3.5" /> Onayla</button>
-                        <button onClick={() => decideTournamentRegistration(r.id, false)} className="px-2.5 py-1 rounded bg-red-600 text-white flex items-center gap-1"><XCircle className="w-3.5 h-3.5" /> Reddet</button>
+                        <button onClick={() => decideTournamentRegistration(r, true)} className="px-2.5 py-1 rounded bg-emerald-600 text-white flex items-center gap-1"><CheckCircle className="w-3.5 h-3.5" /> Onayla</button>
+                        <button onClick={() => decideTournamentRegistration(r, false)} className="px-2.5 py-1 rounded bg-red-600 text-white flex items-center gap-1"><XCircle className="w-3.5 h-3.5" /> Reddet</button>
                       </div>
                     </div>
                   ))
@@ -2192,15 +2455,101 @@ export default function App() {
 
       {inspectedTournament && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 page-transition" onClick={() => setInspectedTournamentId(null)}>
-          <div className="bg-[#0E1525] border border-slate-700 rounded-2xl max-w-lg w-full overflow-hidden" onClick={(e) => e.stopPropagation()}>
-            {inspectedTournament.imageUrl && <img src={inspectedTournament.imageUrl} alt="" className="w-full h-48 object-cover" />}
-            <div className="p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-bold text-lg">{inspectedTournament.title}</h3>
+          <div className="bg-[#0E1525] border border-slate-700 rounded-2xl max-w-xl w-full overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            {inspectedTournament.imageUrl && <img src={inspectedTournament.imageUrl} alt="" className="w-full h-44 object-cover" />}
+            <div className="p-5 space-y-4 max-h-[78vh] overflow-y-auto">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-lg">{inspectedTournament.title}</h3>
+                  <p className="text-xs text-slate-400">{inspectedTournament.date} · {inspectedTournament.prize}</p>
+                </div>
                 <button onClick={() => setInspectedTournamentId(null)}><X className="w-5 h-5" /></button>
               </div>
-              <p className="text-xs text-slate-400">{inspectedTournament.date} · {inspectedTournament.prize}</p>
-              {inspectedTournament.rules && <p className="text-sm text-slate-300 whitespace-pre-line">{inspectedTournament.rules}</p>}
+
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setDetailViewMode("registration")}
+                  className={`px-3 py-1.5 rounded-xl text-xs border ${
+                    effectiveDetailMode === "registration"
+                      ? "bg-sky-500/20 border-sky-400/50 text-sky-200 font-semibold"
+                      : "bg-slate-900 border-slate-800 text-slate-300"
+                  } ${btnAnim}`}
+                >
+                  Kayıt Ekranı
+                </button>
+                <button
+                  onClick={() => setDetailViewMode("matchday")}
+                  className={`px-3 py-1.5 rounded-xl text-xs border flex items-center gap-1 ${
+                    effectiveDetailMode === "matchday"
+                      ? "bg-rose-500/20 border-rose-400/50 text-rose-200 font-semibold"
+                      : "bg-slate-900 border-slate-800 text-slate-300"
+                  } ${btnAnim}`}
+                >
+                  <Swords className="w-3.5 h-3.5" /> Maç Günü Modu
+                </button>
+              </div>
+
+              {effectiveDetailMode === "registration" ? (
+                <div className="space-y-3">
+                  {inspectedTournament.rules && (
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm text-slate-300 whitespace-pre-line">
+                      {inspectedTournament.rules}
+                    </div>
+                  )}
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold text-amber-300">
+                      Onaylanan Takımlar ({(inspectedTournament.approvedTeams || []).length})
+                    </h4>
+                    {(inspectedTournament.approvedTeams || []).length === 0 ? (
+                      <p className="text-xs text-slate-400">Henüz onaylanan takım yok.</p>
+                    ) : (
+                      (inspectedTournament.approvedTeams || []).map((item, idx) => (
+                        <div key={item.teamId} className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-6 h-6 rounded-lg bg-amber-400/15 text-amber-300 font-bold flex items-center justify-center">
+                              {idx + 1}
+                            </span>
+                            <img src={item.teamLogo || makeAvatar(item.teamName)} alt="" className="w-7 h-7 rounded-lg object-cover" />
+                            <span className="font-semibold text-white">{item.teamName}</span>
+                          </div>
+                          {isAdmin && (
+                            <button onClick={() => removeApprovedTeam(inspectedTournament.id, item.teamId)} className="text-red-300 hover:underline">
+                              Kaldır
+                            </button>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="bg-rose-950/25 border border-rose-400/30 rounded-xl p-3.5 space-y-1">
+                    <p className="text-xs font-bold text-rose-200 flex items-center gap-1.5">
+                      <Swords className="w-4 h-4" /> Maç Günü Merkezi
+                    </p>
+                    <p className="text-xs text-slate-300 whitespace-pre-line">
+                      {inspectedTournament.matchDayInfo || "Lobi ve maç saati duyurusu henüz eklenmedi."}
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold text-amber-300">Sahaya Çıkan Takımlar</h4>
+                    {(inspectedTournament.approvedTeams || []).length === 0 ? (
+                      <p className="text-xs text-slate-400">Onaylı takım bulunmuyor.</p>
+                    ) : (
+                      <div className="grid sm:grid-cols-2 gap-2">
+                        {(inspectedTournament.approvedTeams || []).map((item, idx) => (
+                          <div key={item.teamId} className="flex items-center gap-2.5 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs">
+                            <span className="font-black text-amber-400">#{idx + 1}</span>
+                            <img src={item.teamLogo || makeAvatar(item.teamName)} alt="" className="w-7 h-7 rounded-lg object-cover" />
+                            <span className="font-semibold truncate">{item.teamName}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
