@@ -62,6 +62,8 @@ import {
   Calendar,
   Gamepad2,
   Flag,
+  Check,
+  ShieldCheck,
 } from "lucide-react";
 import { auth, db, ADMIN_EMAIL } from "./firebase";
 
@@ -176,6 +178,49 @@ const btnAnim =
 
 const dmThreadKey = (a, b) => [a, b].sort().join("__");
 
+const isRootAdminEmail = (email) =>
+  !!email && email.toLowerCase() === (ADMIN_EMAIL || "").toLowerCase();
+
+const isUserAdmin = (profile) =>
+  !!profile && (profile.isAdmin === true || isRootAdminEmail(profile.email));
+
+const AdminVerifiedBadge = ({ styleType = "blue", size = 18 }) => {
+  if (styleType === "pink-scallop") {
+    return (
+      <span
+        title="Onaylı Admin"
+        className="inline-flex items-center justify-center shrink-0 align-middle"
+        style={{ width: size, height: size }}
+      >
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <path
+            fill="#EC4899"
+            d="M12 1.4l2.2 2.1 3-.5 1.1 2.8 2.9 1-.5 3 2.1 2.2-2.1 2.2.5 3-2.9 1-1.1 2.8-3-.5L12 22.6l-2.2-2.1-3 .5-1.1-2.8-2.9-1 .5-3L1.4 12l2.1-2.2-.5-3 2.9-1 1.1-2.8 3 .5L12 1.4z"
+          />
+          <path
+            fill="none"
+            stroke="#FFFFFF"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M8.3 12.2l2.4 2.4 5-5"
+          />
+        </svg>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      title="Onaylı Admin"
+      className="inline-flex items-center justify-center rounded-full bg-sky-500 text-white shrink-0 align-middle"
+      style={{ width: size, height: size }}
+    >
+      <Check className="w-3 h-3 stroke-[3]" />
+    </span>
+  );
+};
+
 const DEFAULT_HOME = {
   siteName: "PUBG KONSOL",
   siteMotto: "Rekabetin adresi — kadronu kur, puanları topla, zirveye yerleş.",
@@ -276,6 +321,7 @@ export default function App() {
   const [inspectedTournamentId, setInspectedTournamentId] = useState(null);
   const [inspectedTeamId, setInspectedTeamId] = useState(null);
   const [inspectedUserId, setInspectedUserId] = useState(null);
+  const [friendsModalOpen, setFriendsModalOpen] = useState(false);
   const [notice, setNotice] = useState(null);
 
   // Admin tournament scoring modal state
@@ -311,6 +357,7 @@ export default function App() {
   const [profileBannerData, setProfileBannerData] = useState("");
   const [profilePlatform, setProfilePlatform] = useState("PS5");
   const [profileBio, setProfileBio] = useState("");
+  const [profileBadgeStyle, setProfileBadgeStyle] = useState("blue");
 
   const [postType, setPostType] = useState("lft");
   const [postTitle, setPostTitle] = useState("");
@@ -363,6 +410,7 @@ export default function App() {
     setProfileAvatarData("");
     setProfileBannerData("");
     setProfileBio("");
+    setProfileBadgeStyle("blue");
     setNewTeamName("");
     setNewTeamLogoData("");
     setNewTeamBio("");
@@ -400,6 +448,8 @@ export default function App() {
                   bio: "PUBG Konsol oyuncusu.",
                   friends: [],
                   awards: [],
+                  isAdmin: isRootAdminEmail(u.email),
+                  adminBadgeStyle: "blue",
                   banned: false,
                   createdAt: Date.now(),
                 },
@@ -473,8 +523,7 @@ export default function App() {
   );
 
   const isAdmin =
-    !!user?.email &&
-    user.email.toLowerCase() === (ADMIN_EMAIL || "").toLowerCase();
+    isRootAdminEmail(user?.email) || currentProfile?.isAdmin === true;
 
   const myTeam = useMemo(
     () => teams.find((t) => t.members?.includes(user?.uid)) || null,
@@ -578,9 +627,30 @@ export default function App() {
     [registrations]
   );
 
-  const myFriends = useMemo(
-    () => (Array.isArray(currentProfile?.friends) ? currentProfile.friends : []),
-    [currentProfile]
+  const deletedUserIds = useMemo(() => {
+    const set = new Set();
+    for (const d of deletedUsers) {
+      if (d.id) set.add(d.id);
+    }
+    return set;
+  }, [deletedUsers]);
+
+  const myFriends = useMemo(() => {
+    const raw = Array.isArray(currentProfile?.friends) ? currentProfile.friends : [];
+    return raw.filter((fid) => fid && fid !== user?.uid && !deletedUserIds.has(fid));
+  }, [currentProfile, user, deletedUserIds]);
+
+  const myFriendProfiles = useMemo(
+    () =>
+      myFriends.map(
+        (fid) =>
+          users.find((u) => u.id === fid) || {
+            id: fid,
+            gamerTag: fallbackTagFromUid(fid),
+            platform: "PS5",
+          }
+      ),
+    [myFriends, users]
   );
 
   const myInvites = useMemo(
@@ -640,7 +710,6 @@ export default function App() {
   const overallTeamStandings = useMemo(() => {
     const map = new Map();
 
-    // 1. Kalıcı / manuel genel puan kayıtları (silinen turnuvalar dahil)
     for (const docRow of overallStandingsDocs) {
       const teamId = docRow.teamId || docRow.id;
       if (!teamId) continue;
@@ -656,7 +725,6 @@ export default function App() {
       });
     }
 
-    // 2. Henüz overallStandings'e işlenmemiş bitmiş turnuvalar (geriye dönük uyum)
     for (const t of tournaments) {
       if (t.status !== "finished" || !Array.isArray(t.results)) continue;
       for (const r of t.results) {
@@ -735,6 +803,7 @@ export default function App() {
     setProfileBannerData(currentProfile.bannerUrl || "");
     setProfilePlatform(currentProfile.platform || "PS5");
     setProfileBio(currentProfile.bio || "");
+    setProfileBadgeStyle(currentProfile.adminBadgeStyle || "blue");
   }, [user, currentProfile, profileDirty]);
 
   const handleImagePick = async (e, setter, maxSize = 440) => {
@@ -751,6 +820,7 @@ export default function App() {
 
   const openUserPage = (targetUid) => {
     if (!targetUid) return;
+    setFriendsModalOpen(false);
     if (targetUid === user?.uid) {
       setActiveTab("profile");
       return;
@@ -764,6 +834,7 @@ export default function App() {
 
   const openTeamPage = (teamId) => {
     if (!teamId) return;
+    setFriendsModalOpen(false);
     if (!["playerDetail", "teamDetail", "tournamentDetail"].includes(activeTab)) {
       setReturnTab(activeTab);
     }
@@ -778,6 +849,31 @@ export default function App() {
     }
     setInspectedTournamentId(tour.id);
     setActiveTab("tournamentDetail");
+  };
+
+  const toggleUserAdminRole = async (targetUser) => {
+    if (!isAdmin || !targetUser) return;
+    if (isRootAdminEmail(targetUser.email)) {
+      return notify("Ana admin hesabının yetkisi kaldırılamaz.", "err");
+    }
+    const nextAdmin = !isUserAdmin(targetUser);
+    try {
+      await setDoc(
+        doc(db, "users", targetUser.id),
+        {
+          isAdmin: nextAdmin,
+          adminBadgeStyle: targetUser.adminBadgeStyle || "blue",
+        },
+        { merge: true }
+      );
+      notify(
+        nextAdmin
+          ? `${targetUser.gamerTag || "Kullanıcı"} admin yapıldı.`
+          : `${targetUser.gamerTag || "Kullanıcı"} adminliği alındı.`
+      );
+    } catch (err) {
+      notify(`Yetki güncellenemedi (${err.code || "hata"})`, "err");
+    }
   };
 
   const openScoringModal = (tour) => {
@@ -839,7 +935,6 @@ export default function App() {
         { merge: true }
       );
 
-      // Kalıcı genel puan tablosuna farkı ekle (turnuva silinse bile korunur)
       const prevMap = new Map(prevResults.map((r) => [r.teamId, r]));
       const nextMap = new Map(results.map((r) => [r.teamId, r]));
       const allTeamIds = new Set([...prevMap.keys(), ...nextMap.keys()]);
@@ -914,6 +1009,7 @@ export default function App() {
 
   const openDmWith = (targetUid) => {
     if (!targetUid || targetUid === user?.uid) return;
+    setFriendsModalOpen(false);
     setDmPeerId(targetUid);
     setChatChannel("dm");
     setActiveTab("chat");
@@ -1110,6 +1206,8 @@ export default function App() {
             friends: [],
             teamId: null,
             awards: [],
+            isAdmin: isRootAdminEmail(cleanEmail),
+            adminBadgeStyle: "blue",
             banned: false,
             createdAt: Date.now(),
           },
@@ -1166,18 +1264,18 @@ export default function App() {
     setBusy(true);
     try {
       const cleanTag = profileTag.trim() || currentProfile?.gamerTag || fallbackTagFromUid(user.uid);
-      await setDoc(
-        doc(db, "users", user.uid),
-        {
-          email: (user.email || "").toLowerCase(),
-          gamerTag: cleanTag,
-          avatarUrl: profileAvatarData,
-          bannerUrl: profileBannerData,
-          platform: profilePlatform,
-          bio: profileBio.trim(),
-        },
-        { merge: true }
-      );
+      const patch = {
+        email: (user.email || "").toLowerCase(),
+        gamerTag: cleanTag,
+        avatarUrl: profileAvatarData,
+        bannerUrl: profileBannerData,
+        platform: profilePlatform,
+        bio: profileBio.trim(),
+      };
+      if (isAdmin) {
+        patch.adminBadgeStyle = profileBadgeStyle === "pink-scallop" ? "pink-scallop" : "blue";
+      }
+      await setDoc(doc(db, "users", user.uid), patch, { merge: true });
       if (myTeam && myTeam.captainId === user.uid) {
         await updateDoc(doc(db, "teams", myTeam.id), { captainTag: cleanTag }).catch(() => {});
       }
@@ -1370,7 +1468,6 @@ export default function App() {
   const deleteTournament = async (tourId) => {
     if (!isAdmin) return;
     const tour = tournaments.find((t) => t.id === tourId);
-    // Silinmeden önce bitmiş turnuva puanlarını overallStandings içinde garantiye al
     if (tour?.status === "finished" && Array.isArray(tour.results)) {
       for (const r of tour.results) {
         if (!r?.teamId) continue;
@@ -1546,12 +1643,16 @@ export default function App() {
     const tag = u.gamerTag || fallbackTagFromUid(u.id);
     const isFriend = myFriends.includes(u.id);
     const uTeam = teams.find((t) => t.members?.includes(u.id));
+    const uIsAdmin = isUserAdmin(u);
     return (
       <div key={u.id} className="bg-[#0E1525] border border-slate-800 rounded-2xl p-4 space-y-3">
         <div onClick={() => openUserPage(u.id)} className={`flex items-center gap-3 ${btnAnim}`}>
           <img src={u.avatarUrl || makeAvatar(tag)} alt="" className="w-11 h-11 rounded-xl object-cover" />
           <div className="min-w-0">
-            <p className="font-bold text-sm truncate">{tag}</p>
+            <p className="font-bold text-sm truncate flex items-center gap-1.5">
+              <span>{tag}</span>
+              {uIsAdmin && <AdminVerifiedBadge styleType={u.adminBadgeStyle || "blue"} size={16} />}
+            </p>
             <p className="text-xs text-slate-400">
               {u.platform || "PS5"}{uTeam ? ` · ${uTeam.name}` : ""}
             </p>
@@ -1701,7 +1802,8 @@ export default function App() {
                   className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs ${btnAnim}`}
                 >
                   <User className="w-3.5 h-3.5 text-amber-400" />
-                  {currentProfile?.gamerTag || fallbackTagFromUid(user.uid)}
+                  <span>{currentProfile?.gamerTag || fallbackTagFromUid(user.uid)}</span>
+                  {isAdmin && <AdminVerifiedBadge styleType={currentProfile?.adminBadgeStyle || "blue"} size={14} />}
                   {(myInvites.length + myTeamApplications.length) > 0 && (
                     <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-bold">
                       +{myInvites.length + myTeamApplications.length}
@@ -1952,15 +2054,23 @@ export default function App() {
                       className="w-24 h-24 rounded-2xl object-cover border-4 border-[#0E1525] bg-slate-900"
                     />
                     <div className="pb-1">
-                      <h1 className="text-2xl font-black">
-                        {inspectedUser.gamerTag || fallbackTagFromUid(inspectedUser.id)}
+                      <h1 className="text-2xl font-black flex items-center gap-2">
+                        <span>{inspectedUser.gamerTag || fallbackTagFromUid(inspectedUser.id)}</span>
+                        {isUserAdmin(inspectedUser) && (
+                          <AdminVerifiedBadge styleType={inspectedUser.adminBadgeStyle || "blue"} size={22} />
+                        )}
                       </h1>
                       <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-slate-300">
                         <span className="px-2.5 py-0.5 rounded-lg bg-amber-400/15 border border-amber-400/30 text-amber-300 font-semibold flex items-center gap-1">
                           <Gamepad2 className="w-3.5 h-3.5" /> {inspectedUser.platform || "PS5"}
                         </span>
+                        {isUserAdmin(inspectedUser) && (
+                          <span className="px-2.5 py-0.5 rounded-lg bg-sky-500/15 border border-sky-400/30 text-sky-200 font-semibold">
+                            Onaylı Admin
+                          </span>
+                        )}
                         <span className="text-slate-400">
-                          {(inspectedUser.friends || []).length} Arkadaş
+                          {(inspectedUser.friends || []).filter((fid) => fid && !deletedUserIds.has(fid)).length} Arkadaş
                         </span>
                       </div>
                     </div>
@@ -2172,7 +2282,10 @@ export default function App() {
                           <div>
                             <p className="text-sm font-bold flex items-center gap-1.5">
                               {isCap && <Crown className="w-3.5 h-3.5 text-amber-400" />}
-                              {tag}
+                              <span>{tag}</span>
+                              {mem && isUserAdmin(mem) && (
+                                <AdminVerifiedBadge styleType={mem.adminBadgeStyle || "blue"} size={15} />
+                              )}
                             </p>
                             <p className="text-[11px] text-slate-400">
                               {isCap ? "Takım Kaptanı" : "Oyuncu"} · {mem?.platform || "PS5"}
@@ -2283,7 +2396,10 @@ export default function App() {
                   <div key={mid} className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs">
                     <button onClick={() => openUserPage(mid)} className="flex items-center gap-1.5 hover:text-amber-300">
                       {mid === myTeam.captainId && <Crown className="w-3.5 h-3.5 text-amber-400" />}
-                      {tag}
+                      <span>{tag}</span>
+                      {mem && isUserAdmin(mem) && (
+                        <AdminVerifiedBadge styleType={mem.adminBadgeStyle || "blue"} size={14} />
+                      )}
                     </button>
                     {isCaptain && mid !== user?.uid && (
                       <button onClick={() => kickMember(mid)} className={`text-red-300 flex items-center gap-1 ${btnAnim}`}>
@@ -2374,6 +2490,7 @@ export default function App() {
                       (a) => a.postId === post.id && a.applicantId === user.uid && a.status === "pending"
                     )
                   : null;
+                const authorProfile = users.find((u) => u.id === post.authorId);
 
                 return (
                   <div key={post.id} className={`rounded-2xl border p-4 space-y-2.5 ${post.pinned ? "bg-amber-950/20 border-amber-400/40" : "bg-[#0E1525] border-slate-800"}`}>
@@ -2394,8 +2511,11 @@ export default function App() {
                           </span>
                         )}
                       </div>
-                      <button onClick={() => openUserPage(post.authorId)} className="text-xs text-slate-400 hover:text-amber-300">
-                        {post.authorTag}
+                      <button onClick={() => openUserPage(post.authorId)} className="text-xs text-slate-400 hover:text-amber-300 inline-flex items-center gap-1">
+                        <span>{post.authorTag}</span>
+                        {authorProfile && isUserAdmin(authorProfile) && (
+                          <AdminVerifiedBadge styleType={authorProfile.adminBadgeStyle || "blue"} size={14} />
+                        )}
                       </button>
                     </div>
                     <p className="text-xs text-slate-300">{post.desc}</p>
@@ -2847,6 +2967,7 @@ export default function App() {
               ) : (
                 activeChatList.map((m) => {
                   const isMine = m.senderId === user?.uid;
+                  const senderProfile = users.find((u) => u.id === m.senderId);
                   return (
                     <div
                       key={m.id}
@@ -2871,9 +2992,12 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => openUserPage(m.senderId)}
-                            className="block text-[11px] font-semibold text-amber-300 mb-0.5 hover:underline"
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300 mb-0.5 hover:underline"
                           >
-                            {m.senderTag}
+                            <span>{m.senderTag}</span>
+                            {senderProfile && isUserAdmin(senderProfile) && (
+                              <AdminVerifiedBadge styleType={senderProfile.adminBadgeStyle || "blue"} size={13} />
+                            )}
                           </button>
                         )}
                         <p className="text-sm leading-relaxed break-words">{m.text}</p>
@@ -2900,51 +3024,113 @@ export default function App() {
         )}
 
         {activeTab === "profile" && user && (
-          <div className="max-w-xl space-y-4">
-            <form onSubmit={saveProfile} className="bg-[#0E1525] border border-slate-800 rounded-2xl overflow-hidden">
-              {profileBannerData && <img src={profileBannerData} alt="" className="w-full h-32 object-cover" />}
-              <div className="p-6 space-y-3">
-                <div className="flex items-center gap-3">
-                  <img src={profileAvatarData || makeAvatar(profileTag)} alt="" className="w-14 h-14 rounded-2xl object-cover" />
-                  <div>
-                    <h2 className="font-bold text-lg">{profileTag || "Profil"}</h2>
-                    <p className="text-xs text-slate-400">{user.email}</p>
+          <div className="max-w-5xl space-y-5">
+            <form onSubmit={saveProfile} className="bg-[#0E1525] border border-slate-800 rounded-3xl overflow-hidden">
+              {profileBannerData ? (
+                <img src={profileBannerData} alt="" className="w-full h-44 object-cover" />
+              ) : (
+                <div className="h-32 bg-gradient-to-r from-slate-900 via-[#152036] to-amber-950/30" />
+              )}
+              <div className="p-6 md:px-8 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-4">
+                    <img src={profileAvatarData || makeAvatar(profileTag)} alt="" className="w-16 h-16 rounded-2xl object-cover" />
+                    <div>
+                      <h2 className="font-black text-xl flex items-center gap-2">
+                        <span>{profileTag || "Profil"}</span>
+                        {isAdmin && <AdminVerifiedBadge styleType={profileBadgeStyle} size={20} />}
+                      </h2>
+                      <p className="text-xs text-slate-400">{user.email}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setFriendsModalOpen(true)}
+                      className={`px-4 py-2.5 rounded-2xl bg-slate-950 border border-slate-700 hover:border-amber-400/50 text-left ${btnAnim}`}
+                    >
+                      <p className="text-[11px] text-slate-400">Arkadaşlarım</p>
+                      <p className="text-sm font-black text-amber-300">{myFriends.length} Kişi</p>
+                    </button>
+
+                    <div className="bg-slate-950 border border-slate-800 rounded-2xl px-4 py-2.5 flex items-center gap-3">
+                      {myTeam ? (
+                        <>
+                          <img src={myTeam.logoUrl || makeAvatar(myTeam.name)} alt="" className="w-9 h-9 rounded-xl object-cover" />
+                          <div>
+                            <p className="text-[11px] text-slate-400">Takımın</p>
+                            <p className="text-sm font-bold text-amber-300">{myTeam.name}</p>
+                          </div>
+                        </>
+                      ) : (
+                        <div>
+                          <p className="text-[11px] text-slate-400">Takım</p>
+                          <p className="text-xs text-slate-300">Takımda değilsin</p>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center gap-3">
-                  {myTeam ? (
-                    <>
-                      <img src={myTeam.logoUrl || makeAvatar(myTeam.name)} alt="" className="w-10 h-10 rounded-xl object-cover" />
-                      <div>
-                        <p className="text-[11px] text-slate-400">Takımın</p>
-                        <p className="text-sm font-bold text-amber-300">{myTeam.name}</p>
-                      </div>
-                    </>
-                  ) : (
-                    <p className="text-xs text-slate-400">Şu an bir takımda değilsin.</p>
-                  )}
+                <div className="grid md:grid-cols-2 gap-4">
+                  <input value={profileTag} onChange={(e) => { setProfileDirty(true); setProfileTag(e.target.value); }} placeholder="Oyuncu Adı" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
+                  <select value={profilePlatform} onChange={(e) => { setProfileDirty(true); setProfilePlatform(e.target.value); }} className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm">
+                    <option value="PS5">PS5</option>
+                    <option value="Xbox">Xbox</option>
+                  </select>
                 </div>
 
-                <input value={profileTag} onChange={(e) => { setProfileDirty(true); setProfileTag(e.target.value); }} placeholder="Oyuncu Adı" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
-                <select value={profilePlatform} onChange={(e) => { setProfileDirty(true); setProfilePlatform(e.target.value); }} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm">
-                  <option value="PS5">PS5</option>
-                  <option value="Xbox">Xbox</option>
-                </select>
-                <textarea value={profileBio} onChange={(e) => { setProfileDirty(true); setProfileBio(e.target.value); }} placeholder="Biyografi" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
-                <div className="flex flex-wrap gap-2">
-                  <label className={`px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer ${btnAnim}`}>
-                    Avatar Seç
-                    <input type="file" accept="image/*" className="hidden" onChange={(e) => { setProfileDirty(true); handleImagePick(e, setProfileAvatarData, 320); }} />
-                  </label>
-                  <label className={`px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer ${btnAnim}`}>
-                    Banner Seç
-                    <input type="file" accept="image/*" className="hidden" onChange={(e) => { setProfileDirty(true); handleImagePick(e, setProfileBannerData, 640); }} />
-                  </label>
+                {isAdmin && (
+                  <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs">
+                      <p className="font-bold text-amber-300">Admin Onay Tiki Rengi</p>
+                      <p className="text-slate-400">Profilinde görünecek onay rozetini seç.</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => { setProfileDirty(true); setProfileBadgeStyle("blue"); }}
+                        className={`px-3 py-1.5 rounded-xl text-xs border flex items-center gap-1.5 ${
+                          profileBadgeStyle === "blue"
+                            ? "bg-sky-500/20 border-sky-400 text-sky-200 font-semibold"
+                            : "bg-slate-900 border-slate-700 text-slate-300"
+                        } ${btnAnim}`}
+                      >
+                        <AdminVerifiedBadge styleType="blue" size={16} /> Mavi Yuvarlak
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setProfileDirty(true); setProfileBadgeStyle("pink-scallop"); }}
+                        className={`px-3 py-1.5 rounded-xl text-xs border flex items-center gap-1.5 ${
+                          profileBadgeStyle === "pink-scallop"
+                            ? "bg-pink-500/20 border-pink-400 text-pink-200 font-semibold"
+                            : "bg-slate-900 border-slate-700 text-slate-300"
+                        } ${btnAnim}`}
+                      >
+                        <AdminVerifiedBadge styleType="pink-scallop" size={16} /> Pembe Tırtıklı
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <textarea value={profileBio} onChange={(e) => { setProfileDirty(true); setProfileBio(e.target.value); }} placeholder="Biyografi" rows={3} className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap gap-2">
+                    <label className={`px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer ${btnAnim}`}>
+                      Avatar Seç
+                      <input type="file" accept="image/*" className="hidden" onChange={(e) => { setProfileDirty(true); handleImagePick(e, setProfileAvatarData, 320); }} />
+                    </label>
+                    <label className={`px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer ${btnAnim}`}>
+                      Banner Seç
+                      <input type="file" accept="image/*" className="hidden" onChange={(e) => { setProfileDirty(true); handleImagePick(e, setProfileBannerData, 640); }} />
+                    </label>
+                  </div>
+                  <button disabled={busy} className={`px-5 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 ${btnAnim}`}>
+                    <Save className="w-4 h-4" /> Kaydet
+                  </button>
                 </div>
-                <button disabled={busy} className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 ${btnAnim}`}>
-                  <Save className="w-4 h-4" /> Kaydet
-                </button>
 
                 {myInvites.length > 0 && (
                   <div className="pt-3 border-t border-slate-800 space-y-2">
@@ -3438,19 +3624,74 @@ export default function App() {
 
             {adminSubTab === "users" && (
               <div className="space-y-2">
-                {users.map((u) => (
-                  <div key={u.id} className="flex items-center justify-between bg-slate-950 p-3 rounded-xl text-xs">
-                    <span>{u.gamerTag || fallbackTagFromUid(u.id)} · {u.platform || "PS5"}</span>
-                    <button onClick={() => updateDoc(doc(db, "users", u.id), { banned: !u.banned })} className="px-2.5 py-1 rounded bg-rose-600 text-white">
-                      {u.banned ? "Yasağı Kaldır" : "Yasakla"}
-                    </button>
-                  </div>
-                ))}
+                {users.map((u) => {
+                  const targetIsAdmin = isUserAdmin(u);
+                  const targetIsRoot = isRootAdminEmail(u.email);
+                  return (
+                    <div key={u.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3 rounded-xl text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold">{u.gamerTag || fallbackTagFromUid(u.id)}</span>
+                        {targetIsAdmin && <AdminVerifiedBadge styleType={u.adminBadgeStyle || "blue"} size={15} />}
+                        <span className="text-slate-400">· {u.platform || "PS5"}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {!targetIsRoot && (
+                          <button
+                            onClick={() => toggleUserAdminRole(u)}
+                            className={`px-2.5 py-1 rounded flex items-center gap-1 ${
+                              targetIsAdmin
+                                ? "bg-amber-500/20 border border-amber-400/40 text-amber-200"
+                                : "bg-sky-600 text-white"
+                            } ${btnAnim}`}
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            {targetIsAdmin ? "Adminliği Al" : "Admin Yap"}
+                          </button>
+                        )}
+                        <button onClick={() => updateDoc(doc(db, "users", u.id), { banned: !u.banned })} className={`px-2.5 py-1 rounded bg-rose-600 text-white ${btnAnim}`}>
+                          {u.banned ? "Yasağı Kaldır" : "Yasakla"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
         )}
       </main>
+
+      {friendsModalOpen && user && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 page-transition" onClick={() => setFriendsModalOpen(false)}>
+          <div className="bg-[#0E1525] border border-slate-700 rounded-2xl max-w-md w-full overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div className="p-4 border-b border-slate-800 flex items-center justify-between">
+              <h3 className="font-bold text-sm text-amber-300">Arkadaşlarım ({myFriendProfiles.length})</h3>
+              <button onClick={() => setFriendsModalOpen(false)}><X className="w-5 h-5" /></button>
+            </div>
+            <div className="p-4 space-y-2 max-h-[60vh] overflow-y-auto">
+              {myFriendProfiles.length === 0 ? (
+                <p className="text-xs text-slate-400 py-4 text-center">Henüz ekli arkadaşın yok.</p>
+              ) : (
+                myFriendProfiles.map((f) => (
+                  <div key={f.id} className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs">
+                    <button onClick={() => openUserPage(f.id)} className="flex items-center gap-2.5 text-left hover:text-amber-300">
+                      <img src={f.avatarUrl || makeAvatar(f.gamerTag)} alt="" className="w-8 h-8 rounded-lg object-cover" />
+                      <span className="font-bold flex items-center gap-1">
+                        {f.gamerTag || fallbackTagFromUid(f.id)}
+                        {isUserAdmin(f) && <AdminVerifiedBadge styleType={f.adminBadgeStyle || "blue"} size={14} />}
+                      </span>
+                    </button>
+                    <div className="flex gap-1.5">
+                      <button onClick={() => openDmWith(f.id)} className={`px-2.5 py-1 rounded bg-slate-800 text-slate-200 ${btnAnim}`}>DM</button>
+                      <button onClick={() => toggleFriend(f.id)} className={`px-2.5 py-1 rounded bg-red-500/20 text-red-200 ${btnAnim}`}>Çıkar</button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {isAdmin && scoringTournament && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 page-transition" onClick={() => !savingResults && setScoringTournamentId(null)}>
