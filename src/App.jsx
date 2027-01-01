@@ -61,6 +61,7 @@ import {
   ArrowLeft,
   Calendar,
   Gamepad2,
+  Flag,
 } from "lucide-react";
 import { auth, db, ADMIN_EMAIL } from "./firebase";
 
@@ -174,6 +175,8 @@ const btnAnim =
 const dmThreadKey = (a, b) => [a, b].sort().join("__");
 
 const DEFAULT_HOME = {
+  siteName: "PUBG KONSOL",
+  siteMotto: "Rekabetin adresi — kadronu kur, puanları topla, zirveye yerleş.",
   brandTitle: "PUBG",
   brandAccent: "KONSOL",
   brandBadge: "PK",
@@ -212,6 +215,15 @@ function readJsonStorage(key) {
     return {};
   }
 }
+
+const sortStandings = (rows = []) =>
+  [...rows].sort((a, b) => {
+    const pDiff = Number(b.points || 0) - Number(a.points || 0);
+    if (pDiff !== 0) return pDiff;
+    const kDiff = Number(b.kills || 0) - Number(a.kills || 0);
+    if (kDiff !== 0) return kDiff;
+    return String(a.teamName || "").localeCompare(String(b.teamName || ""), "tr");
+  });
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -253,6 +265,10 @@ export default function App() {
   const [inspectedTeamId, setInspectedTeamId] = useState(null);
   const [inspectedUserId, setInspectedUserId] = useState(null);
   const [notice, setNotice] = useState(null);
+
+  // Admin tournament scoring modal state
+  const [scoringTournamentId, setScoringTournamentId] = useState(null);
+  const [scoreDrafts, setScoreDrafts] = useState({});
 
   const [chatChannel, setChatChannel] = useState("dm");
   const [dmPeerId, setDmPeerId] = useState("");
@@ -402,7 +418,12 @@ export default function App() {
         doc(db, "homeConfig", "main"),
         (snap) => {
           if (snap.exists()) {
-            const merged = { ...DEFAULT_HOME, ...snap.data() };
+            const raw = snap.data();
+            const merged = {
+              ...DEFAULT_HOME,
+              ...raw,
+              siteName: raw.siteName || `${raw.brandTitle || DEFAULT_HOME.brandTitle} ${raw.brandAccent || DEFAULT_HOME.brandAccent}`.trim(),
+            };
             setHomeConfig(merged);
             if (!homeConfigLoaded) {
               setHomeForm(merged);
@@ -559,6 +580,11 @@ export default function App() {
     [tournaments, inspectedTournamentId]
   );
 
+  const scoringTournament = useMemo(
+    () => tournaments.find((t) => t.id === scoringTournamentId) || null,
+    [tournaments, scoringTournamentId]
+  );
+
   const inspectedTeam = useMemo(
     () => teams.find((t) => t.id === inspectedTeamId) || null,
     [teams, inspectedTeamId]
@@ -573,6 +599,30 @@ export default function App() {
     () => users.find((u) => u.id === dmPeerId) || null,
     [users, dmPeerId]
   );
+
+  const overallTeamStandings = useMemo(() => {
+    const map = new Map();
+    for (const t of tournaments) {
+      if (t.status !== "finished" || !Array.isArray(t.results)) continue;
+      for (const r of t.results) {
+        if (!r?.teamId) continue;
+        const liveTeam = teams.find((tm) => tm.id === r.teamId);
+        const prev = map.get(r.teamId) || {
+          teamId: r.teamId,
+          teamName: liveTeam?.name || r.teamName || "Takım",
+          teamLogo: liveTeam?.logoUrl || r.teamLogo || "",
+          points: 0,
+          kills: 0,
+          tournamentsPlayed: 0,
+        };
+        prev.points += Number(r.points || 0);
+        prev.kills += Number(r.kills || 0);
+        prev.tournamentsPlayed += 1;
+        map.set(r.teamId, prev);
+      }
+    }
+    return sortStandings(Array.from(map.values()));
+  }, [tournaments, teams]);
 
   const filteredPlayers = useMemo(() => {
     const q = playerSearch.trim().toLowerCase();
@@ -649,6 +699,57 @@ export default function App() {
     }
     setInspectedTournamentId(tour.id);
     setActiveTab("tournamentDetail");
+  };
+
+  const openScoringModal = (tour) => {
+    if (!isAdmin || !tour) return;
+    const approved = Array.isArray(tour.approvedTeams) ? tour.approvedTeams : [];
+    const existingResults = Array.isArray(tour.results) ? tour.results : [];
+    const drafts = {};
+    for (const tm of approved) {
+      const prev = existingResults.find((r) => r.teamId === tm.teamId);
+      drafts[tm.teamId] = {
+        points: prev ? String(prev.points ?? 0) : "0",
+        kills: prev ? String(prev.kills ?? 0) : "0",
+      };
+    }
+    setScoreDrafts(drafts);
+    setScoringTournamentId(tour.id);
+  };
+
+  const confirmTournamentResults = async (e) => {
+    e.preventDefault();
+    if (!isAdmin || !scoringTournament) return;
+    const approved = Array.isArray(scoringTournament.approvedTeams)
+      ? scoringTournament.approvedTeams
+      : [];
+    const results = sortStandings(
+      approved.map((tm) => {
+        const draft = scoreDrafts[tm.teamId] || { points: 0, kills: 0 };
+        return {
+          teamId: tm.teamId,
+          teamName: tm.teamName,
+          teamLogo: tm.teamLogo || "",
+          points: Math.max(0, Number(draft.points) || 0),
+          kills: Math.max(0, Number(draft.kills) || 0),
+        };
+      })
+    );
+
+    try {
+      await updateDoc(doc(db, "tournaments", scoringTournament.id), {
+        status: "finished",
+        mode: "matchday",
+        results,
+        finishedAt: Date.now(),
+      });
+      setScoringTournamentId(null);
+      setInspectedTournamentId(scoringTournament.id);
+      setActiveTab("tournamentDetail");
+      notify("Turnuva tamamlandı ve sonuçlar yayınlandı!");
+    } catch (err) {
+      notify(`Sonuçlar kaydedilemedi (${err.code || "hata"})`, "err");
+    }
   };
 
   const openDmWith = (targetUid) => {
@@ -1000,7 +1101,7 @@ export default function App() {
 
   const registerForTournament = async (tour) => {
     if (!user || !myTeam || !isCaptain) return notify("Sadece kaptanlar kayıt olabilir.", "err");
-    if ((tour.mode || "registration") === "matchday") {
+    if (tour.status === "finished" || (tour.mode || "registration") === "matchday") {
       return notify("Bu turnuvada kayıt kapalı.", "err");
     }
     const isApproved = (tour.approvedTeams || []).some((t) => t.teamId === myTeam.id);
@@ -1216,6 +1317,7 @@ export default function App() {
   ];
 
   const activeSlide = homeSlides[slideIndex] || null;
+  const displaySiteName = (homeConfig.siteName || `${homeConfig.brandTitle} ${homeConfig.brandAccent}`).trim();
 
   return (
     <div className="min-h-screen bg-[#070B12] text-slate-100 relative overflow-x-hidden">
@@ -1282,8 +1384,8 @@ export default function App() {
               alt=""
               className="w-8 h-8 rounded-lg object-cover border border-amber-400/30"
             />
-            <span className="font-black tracking-wide text-sm">
-              {homeConfig.brandTitle} <span className="text-amber-400">{homeConfig.brandAccent}</span>
+            <span className="font-black tracking-wide text-sm text-amber-300">
+              {displaySiteName}
             </span>
           </button>
 
@@ -1403,13 +1505,22 @@ export default function App() {
 
         {activeTab === "home" && (
           <div className="space-y-6">
+            <section className="rounded-3xl border border-amber-400/25 bg-gradient-to-b from-[#131E36] via-[#0D1526] to-[#0A0F1C] px-6 py-10 md:py-14 text-center space-y-3">
+              <span className="inline-block text-[11px] px-3 py-1 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/30 font-semibold">
+                {homeConfig.badge}
+              </span>
+              <h1 className="text-4xl sm:text-5xl md:text-6xl font-black tracking-tight text-white">
+                {displaySiteName}
+              </h1>
+              <p className="max-w-2xl mx-auto text-sm md:text-base text-amber-200/90 font-medium">
+                {homeConfig.siteMotto}
+              </p>
+            </section>
+
             <section className="rounded-3xl border border-slate-800 bg-gradient-to-br from-[#111A2E] to-[#0A0F1C] overflow-hidden">
               <div className="grid md:grid-cols-2 gap-6 p-6 md:p-8 items-center">
                 <div className="space-y-4">
-                  <span className="inline-block text-[11px] px-3 py-1 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/30 font-semibold">
-                    {homeConfig.badge}
-                  </span>
-                  <h1 className="text-2xl md:text-4xl font-black">{homeConfig.title}</h1>
+                  <h2 className="text-2xl md:text-3xl font-black">{homeConfig.title}</h2>
                   <p className="text-sm text-slate-300">{homeConfig.subtitle}</p>
                   {homeConfig.pinnedNotice && (
                     <div className="flex items-center gap-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-400/30 rounded-xl px-3.5 py-2.5">
@@ -1453,6 +1564,58 @@ export default function App() {
                 </div>
               </section>
             )}
+
+            <section className="rounded-2xl border border-slate-800 bg-[#0E1525] p-5 md:p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base md:text-lg font-black text-amber-300 flex items-center gap-2">
+                  <Trophy className="w-5 h-5" /> Genel Takım Sıralaması
+                </h2>
+                <span className="text-xs text-slate-400">Tüm bitmiş turnuvaların toplamı</span>
+              </div>
+
+              {overallTeamStandings.length === 0 ? (
+                <p className="text-xs text-slate-400 py-4">Henüz tamamlanmış turnuva puanı bulunmuyor.</p>
+              ) : (
+                <div className="space-y-2">
+                  {overallTeamStandings.map((row, idx) => (
+                    <div
+                      key={row.teamId}
+                      onClick={() => openTeamPage(row.teamId)}
+                      className={`flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-2xl px-4 py-3 ${btnAnim}`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`w-7 h-7 rounded-lg font-black text-xs flex items-center justify-center shrink-0 ${
+                            idx === 0
+                              ? "bg-amber-400 text-slate-950"
+                              : idx === 1
+                              ? "bg-slate-300 text-slate-950"
+                              : idx === 2
+                              ? "bg-amber-700 text-amber-100"
+                              : "bg-slate-800 text-slate-300"
+                          }`}
+                        >
+                          {idx + 1}.
+                        </span>
+                        <img
+                          src={row.teamLogo || makeAvatar(row.teamName)}
+                          alt=""
+                          className="w-9 h-9 rounded-xl object-cover shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-bold text-sm truncate">{row.teamName}</p>
+                          <p className="text-[11px] text-slate-400">{row.tournamentsPlayed} Turnuva</p>
+                        </div>
+                      </div>
+                      <div className="flex items-baseline gap-2 shrink-0">
+                        <span className="text-base font-black text-amber-300">{row.points} P</span>
+                        <span className="text-[11px] text-slate-400">({row.kills} Kill)</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
           </div>
         )}
 
@@ -2000,48 +2163,83 @@ export default function App() {
           <div className="grid sm:grid-cols-2 gap-4">
             {tournaments.map((t) => {
               const approvedTeams = Array.isArray(t.approvedTeams) ? t.approvedTeams : [];
+              const results = sortStandings(Array.isArray(t.results) ? t.results : []);
+              const isFinished = t.status === "finished";
               const isApproved = !!(myTeam && approvedTeams.some((item) => item.teamId === myTeam.id));
               const pendingReg = myTeam
                 ? registrations.find((r) => r.tournamentId === t.id && r.teamId === myTeam.id && r.status === "pending")
                 : null;
-              const isClosed = (t.mode || "registration") === "matchday";
+              const isClosed = isFinished || (t.mode || "registration") === "matchday";
 
               return (
-                <div key={t.id} className="bg-[#0E1525] border border-slate-800 rounded-2xl overflow-hidden">
+                <div key={t.id} className="bg-[#0E1525] border border-slate-800 rounded-2xl overflow-hidden flex flex-col">
                   {t.imageUrl && <img src={t.imageUrl} alt="" className="w-full h-40 object-cover" />}
-                  <div className="p-4 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-bold">{t.title}</h3>
-                      <span
-                        className={`text-[11px] px-2.5 py-0.5 rounded-full border font-semibold ${
-                          isClosed
-                            ? "bg-slate-800 text-slate-300 border-slate-700"
-                            : "bg-sky-500/15 text-sky-200 border-sky-400/40"
-                        }`}
-                      >
-                        {isClosed ? "Kayıt Kapalı" : "Kayıt Açık"}
-                      </span>
+                  <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-bold">{t.title}</h3>
+                        <span
+                          className={`text-[11px] px-2.5 py-0.5 rounded-full border font-semibold ${
+                            isFinished
+                              ? "bg-emerald-500/15 text-emerald-200 border-emerald-400/40"
+                              : isClosed
+                              ? "bg-slate-800 text-slate-300 border-slate-700"
+                              : "bg-sky-500/15 text-sky-200 border-sky-400/40"
+                          }`}
+                        >
+                          {isFinished ? "Tamamlandı" : isClosed ? "Kayıt Kapalı" : "Kayıt Açık"}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-400">
+                        {t.date} · {t.prize} · {approvedTeams.length} Onaylı Takım
+                      </p>
+
+                      {isFinished && results.length > 0 && (
+                        <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3 space-y-1.5">
+                          <p className="text-[11px] font-bold text-amber-300 uppercase tracking-wider">
+                            Turnuva Sonuçları
+                          </p>
+                          {results.map((r, idx) => (
+                            <div key={r.teamId} className="flex items-center justify-between text-xs">
+                              <span className="truncate">
+                                <strong className="text-amber-300">{idx + 1}.</strong> {r.teamName}
+                              </span>
+                              <span className="shrink-0 font-bold text-white">
+                                {r.points} P <span className="text-[10px] font-normal text-slate-400">({r.kills} Kill)</span>
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <p className="text-xs text-slate-400">
-                      {t.date} · {t.prize} · {approvedTeams.length} Onaylı Takım
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button onClick={() => openTournamentPage(t)} className={`px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs ${btnAnim}`}>
                         Detay
                       </button>
-                      {isApproved ? (
-                        <span className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-xs font-semibold flex items-center gap-1">
-                          <CheckCircle className="w-3.5 h-3.5" /> Onaylandı
-                        </span>
-                      ) : pendingReg ? (
-                        <span className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold">
-                          Başvuru Beklemede
-                        </span>
-                      ) : isCaptain && !isClosed ? (
-                        <button onClick={() => registerForTournament(t)} className={`px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>
-                          Başvur
+                      {!isFinished && (
+                        isApproved ? (
+                          <span className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-xs font-semibold flex items-center gap-1">
+                            <CheckCircle className="w-3.5 h-3.5" /> Onaylandı
+                          </span>
+                        ) : pendingReg ? (
+                          <span className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold">
+                            Başvuru Beklemede
+                          </span>
+                        ) : isCaptain && !isClosed ? (
+                          <button onClick={() => registerForTournament(t)} className={`px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>
+                            Başvur
+                          </button>
+                        ) : null
+                      )}
+                      {isAdmin && (
+                        <button
+                          onClick={() => openScoringModal(t)}
+                          className={`px-3 py-1.5 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs font-semibold flex items-center gap-1 ${btnAnim}`}
+                        >
+                          <Flag className="w-3.5 h-3.5" /> {isFinished ? "Puan Düzenle" : "Turnuvayı Bitir"}
                         </button>
-                      ) : null}
+                      )}
                     </div>
                   </div>
                 </div>
@@ -2052,11 +2250,13 @@ export default function App() {
 
         {activeTab === "tournamentDetail" && inspectedTournament && (() => {
           const approvedTeams = Array.isArray(inspectedTournament.approvedTeams) ? inspectedTournament.approvedTeams : [];
+          const results = sortStandings(Array.isArray(inspectedTournament.results) ? inspectedTournament.results : []);
+          const isFinished = inspectedTournament.status === "finished";
           const isApproved = !!(myTeam && approvedTeams.some((item) => item.teamId === myTeam.id));
           const pendingReg = myTeam
             ? registrations.find((r) => r.tournamentId === inspectedTournament.id && r.teamId === myTeam.id && r.status === "pending")
             : null;
-          const isClosed = (inspectedTournament.mode || "registration") === "matchday";
+          const isClosed = isFinished || (inspectedTournament.mode || "registration") === "matchday";
 
           return (
             <div className="space-y-5">
@@ -2074,7 +2274,12 @@ export default function App() {
                 <div className="p-6 md:p-8 space-y-6">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="space-y-1.5">
-                      {isApproved && (
+                      {isFinished && (
+                        <span className="inline-flex items-center gap-1 text-xs px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 font-semibold">
+                          <Trophy className="w-3.5 h-3.5" /> Turnuva Sonuçlandı
+                        </span>
+                      )}
+                      {!isFinished && isApproved && (
                         <span className="inline-flex items-center gap-1 text-xs px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 font-semibold">
                           <CheckCircle className="w-3.5 h-3.5" /> Takımınız Onaylandı
                         </span>
@@ -2087,7 +2292,7 @@ export default function App() {
                     </div>
 
                     <div className="flex flex-wrap gap-2">
-                      {!isApproved && !pendingReg && isCaptain && !isClosed && (
+                      {!isFinished && !isApproved && !pendingReg && isCaptain && !isClosed && (
                         <button
                           onClick={() => registerForTournament(inspectedTournament)}
                           className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}
@@ -2095,13 +2300,60 @@ export default function App() {
                           Turnuvaya Başvur
                         </button>
                       )}
-                      {pendingReg && (
+                      {!isFinished && pendingReg && (
                         <span className="px-4 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold">
                           Başvuru Beklemede
                         </span>
                       )}
+                      {isAdmin && (
+                        <button
+                          onClick={() => openScoringModal(inspectedTournament)}
+                          className={`px-4 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 font-semibold text-xs flex items-center gap-1.5 ${btnAnim}`}
+                        >
+                          <Flag className="w-4 h-4" /> {isFinished ? "Puanları Düzenle" : "Turnuvayı Bitir"}
+                        </button>
+                      )}
                     </div>
                   </div>
+
+                  {isFinished && results.length > 0 && (
+                    <div className="bg-slate-950 border border-amber-400/30 rounded-2xl p-5 space-y-3">
+                      <h2 className="text-sm font-black text-amber-300 uppercase tracking-wider flex items-center gap-2">
+                        <Trophy className="w-4 h-4" /> Turnuva Sonuçları
+                      </h2>
+                      <div className="space-y-2">
+                        {results.map((r, idx) => (
+                          <div
+                            key={r.teamId}
+                            onClick={() => openTeamPage(r.teamId)}
+                            className={`flex items-center justify-between bg-[#0E1525] border border-slate-800 rounded-2xl px-4 py-3 ${btnAnim}`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span
+                                className={`w-8 h-8 rounded-xl font-black text-sm flex items-center justify-center shrink-0 ${
+                                  idx === 0
+                                    ? "bg-amber-400 text-slate-950"
+                                    : idx === 1
+                                    ? "bg-slate-300 text-slate-950"
+                                    : idx === 2
+                                    ? "bg-amber-700 text-amber-100"
+                                    : "bg-slate-800 text-slate-300"
+                                }`}
+                              >
+                                {idx + 1}.
+                              </span>
+                              <img src={r.teamLogo || makeAvatar(r.teamName)} alt="" className="w-9 h-9 rounded-xl object-cover shrink-0" />
+                              <span className="font-bold text-sm truncate">{r.teamName}</span>
+                            </div>
+                            <div className="flex items-baseline gap-2 shrink-0">
+                              <span className="text-base font-black text-amber-300">{r.points} P</span>
+                              <span className="text-[11px] text-slate-400">({r.kills} Kill)</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {inspectedTournament.rules && (
                     <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-1.5">
@@ -2391,12 +2643,26 @@ export default function App() {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  await setDoc(doc(db, "homeConfig", "main"), homeForm, { merge: true });
+                  const cleanName = (homeForm.siteName || "").trim() || DEFAULT_HOME.siteName;
+                  const words = cleanName.split(/\s+/);
+                  await setDoc(
+                    doc(db, "homeConfig", "main"),
+                    {
+                      ...homeForm,
+                      siteName: cleanName,
+                      brandTitle: words[0] || DEFAULT_HOME.brandTitle,
+                      brandAccent: words.slice(1).join(" "),
+                      siteMotto: (homeForm.siteMotto || "").trim(),
+                    },
+                    { merge: true }
+                  );
                   notify("Ana sayfa kaydedildi.");
                 }}
                 className="space-y-2.5"
               >
-                <input value={homeForm.title || ""} onChange={(e) => setHomeForm({ ...homeForm, title: e.target.value })} placeholder="Başlık" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
+                <input value={homeForm.siteName || ""} onChange={(e) => setHomeForm({ ...homeForm, siteName: e.target.value })} placeholder="Web sitesi ismi (sol üst ve ana sayfa)" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
+                <input value={homeForm.siteMotto || ""} onChange={(e) => setHomeForm({ ...homeForm, siteMotto: e.target.value })} placeholder="Ana sayfa reklam / motto yazısı" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
+                <input value={homeForm.title || ""} onChange={(e) => setHomeForm({ ...homeForm, title: e.target.value })} placeholder="Tanıtım başlığı" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
                 <input value={homeForm.subtitle || ""} onChange={(e) => setHomeForm({ ...homeForm, subtitle: e.target.value })} placeholder="Alt başlık" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
                 <input value={homeForm.pinnedNotice || ""} onChange={(e) => setHomeForm({ ...homeForm, pinnedNotice: e.target.value })} placeholder="Sabit duyuru" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
                 <div className="flex flex-wrap gap-2">
@@ -2600,7 +2866,9 @@ export default function App() {
                       rules: tourRules.trim(),
                       imageUrl: tourImgData,
                       mode: "registration",
+                      status: "active",
                       approvedTeams: [],
+                      results: [],
                       matchDayInfo: "",
                       createdAt: Date.now(),
                     });
@@ -2666,9 +2934,12 @@ export default function App() {
                   <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3 rounded-xl text-xs">
                     <div>
                       <span className="font-semibold">{t.title}</span>
-                      <span className="text-slate-400"> · {(t.mode || "registration") === "matchday" ? "Kapalı" : "Açık"} · {(t.approvedTeams || []).length} Takım</span>
+                      <span className="text-slate-400"> · {t.status === "finished" ? "Tamamlandı" : (t.mode || "registration") === "matchday" ? "Kapalı" : "Açık"} · {(t.approvedTeams || []).length} Takım</span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button onClick={() => openScoringModal(t)} className="px-2.5 py-1 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-semibold">
+                        {t.status === "finished" ? "Puan Düzenle" : "Bitir & Puan Ver"}
+                      </button>
                       <button onClick={() => toggleTournamentMode(t)} className="px-2.5 py-1 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200">
                         {(t.mode || "registration") === "matchday" ? "Kayda Aç" : "Kaydı Kapat"}
                       </button>
@@ -2730,6 +3001,83 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {isAdmin && scoringTournament && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 page-transition" onClick={() => setScoringTournamentId(null)}>
+          <form
+            onSubmit={confirmTournamentResults}
+            className="bg-[#0E1525] border border-slate-700 rounded-2xl max-w-xl w-full overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-5 border-b border-slate-800 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-base text-amber-300">Turnuva Sonuçları & Puan Girişi</h3>
+                <p className="text-xs text-slate-400">{scoringTournament.title}</p>
+              </div>
+              <button type="button" onClick={() => setScoringTournamentId(null)}><X className="w-5 h-5" /></button>
+            </div>
+
+            <div className="p-5 space-y-3 max-h-[65vh] overflow-y-auto">
+              {(scoringTournament.approvedTeams || []).length === 0 ? (
+                <p className="text-xs text-slate-400">Bu turnuvada onaylı takım bulunmuyor.</p>
+              ) : (
+                (scoringTournament.approvedTeams || []).map((tm) => {
+                  const draft = scoreDrafts[tm.teamId] || { points: "0", kills: "0" };
+                  return (
+                    <div key={tm.teamId} className="flex flex-wrap items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <img src={tm.teamLogo || makeAvatar(tm.teamName)} alt="" className="w-8 h-8 rounded-lg object-cover" />
+                        <span className="text-sm font-bold truncate">{tm.teamName}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="text-[11px] text-slate-400 flex items-center gap-1">
+                          Puan
+                          <input
+                            type="number"
+                            min="0"
+                            value={draft.points}
+                            onChange={(e) =>
+                              setScoreDrafts((prev) => ({
+                                ...prev,
+                                [tm.teamId]: { ...draft, points: e.target.value },
+                              }))
+                            }
+                            className="w-20 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                          />
+                        </label>
+                        <label className="text-[11px] text-slate-400 flex items-center gap-1">
+                          Kill
+                          <input
+                            type="number"
+                            min="0"
+                            value={draft.kills}
+                            onChange={(e) =>
+                              setScoreDrafts((prev) => ({
+                                ...prev,
+                                [tm.teamId]: { ...draft, kills: e.target.value },
+                              }))
+                            }
+                            className="w-20 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="p-4 border-t border-slate-800 flex justify-end gap-2">
+              <button type="button" onClick={() => setScoringTournamentId(null)} className={`px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs ${btnAnim}`}>
+                İptal
+              </button>
+              <button type="submit" className={`px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs flex items-center gap-1.5 ${btnAnim}`}>
+                <CheckCircle className="w-4 h-4" /> Turnuvayı Bitir ve Onayla
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {selectedNews && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 page-transition" onClick={() => setSelectedNewsId(null)}>
