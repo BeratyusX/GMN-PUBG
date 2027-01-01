@@ -58,7 +58,6 @@ import {
   UserPlus,
   ExternalLink,
   Pencil,
-  Swords,
   ArrowLeft,
   Calendar,
   Gamepad2,
@@ -251,7 +250,6 @@ export default function App() {
   const [marketFilter, setMarketFilter] = useState("ALL");
   const [selectedNewsId, setSelectedNewsId] = useState(null);
   const [inspectedTournamentId, setInspectedTournamentId] = useState(null);
-  const [detailViewMode, setDetailViewMode] = useState("auto");
   const [inspectedTeamId, setInspectedTeamId] = useState(null);
   const [inspectedUserId, setInspectedUserId] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -650,8 +648,6 @@ export default function App() {
       setReturnTab(activeTab);
     }
     setInspectedTournamentId(tour.id);
-    const isApproved = !!(myTeam && (tour.approvedTeams || []).some((t) => t.teamId === myTeam.id));
-    setDetailViewMode(isApproved || tour.mode === "matchday" ? "matchday" : "registration");
     setActiveTab("tournamentDetail");
   };
 
@@ -1005,7 +1001,7 @@ export default function App() {
   const registerForTournament = async (tour) => {
     if (!user || !myTeam || !isCaptain) return notify("Sadece kaptanlar kayıt olabilir.", "err");
     if ((tour.mode || "registration") === "matchday") {
-      return notify("Bu turnuva maç günü modunda, kayıt kapalı.", "err");
+      return notify("Bu turnuvada kayıt kapalı.", "err");
     }
     const isApproved = (tour.approvedTeams || []).some((t) => t.teamId === myTeam.id);
     if (isApproved) return notify("Takımınız bu turnuvada zaten onaylı.", "err");
@@ -1077,7 +1073,7 @@ export default function App() {
     if (!isAdmin) return;
     const nextMode = (tour.mode || "registration") === "matchday" ? "registration" : "matchday";
     await updateDoc(doc(db, "tournaments", tour.id), { mode: nextMode });
-    notify(nextMode === "matchday" ? "Turnuva maç günü moduna geçti." : "Turnuva kayıt moduna alındı.");
+    notify(nextMode === "matchday" ? "Turnuva kayda kapatıldı." : "Turnuva kayıt moduna alındı.");
   };
 
   const deleteTournament = async (tourId) => {
@@ -1212,7 +1208,7 @@ export default function App() {
     { id: "home", label: "Ana Sayfa", icon: Home },
     { id: "players", label: "Oyuncular", icon: UserCheck },
     { id: "teams", label: "Takımlar", icon: Users },
-    ...(myTeam ? [{ id: "myteam", label: "Takımım", icon: Shield }] : []),
+    ...(myTeam ? [{ id: "myteam", label: "Takımım", icon: Shield, logoUrl: myTeam.logoUrl || "" }] : []),
     { id: "market", label: "İlanlar", icon: Search },
     { id: "tournaments", label: "Turnuvalar", icon: Trophy },
     { id: "news", label: "Haberler", icon: Newspaper },
@@ -1220,12 +1216,6 @@ export default function App() {
   ];
 
   const activeSlide = homeSlides[slideIndex] || null;
-  const headerBrandLogo = myTeam?.logoUrl || homeConfig.brandLogoUrl || makeAvatar(myTeam?.name || homeConfig.brandBadge);
-
-  const effectiveDetailMode =
-    detailViewMode === "auto"
-      ? (inspectedTournament?.mode || "registration")
-      : detailViewMode;
 
   return (
     <div className="min-h-screen bg-[#070B12] text-slate-100 relative overflow-x-hidden">
@@ -1286,13 +1276,9 @@ export default function App() {
 
       <header className="sticky top-0 z-30 bg-[#0B111E]/90 backdrop-blur border-b border-slate-800/80">
         <div className="max-w-6xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-          <button
-            onClick={() => setActiveTab(myTeam ? "myteam" : "home")}
-            className={`flex items-center gap-2.5 ${btnAnim}`}
-            title={myTeam ? `${myTeam.name} takımına git` : "Ana Sayfa"}
-          >
+          <button onClick={() => setActiveTab("home")} className={`flex items-center gap-2.5 ${btnAnim}`}>
             <img
-              src={headerBrandLogo}
+              src={homeConfig.brandLogoUrl || makeAvatar(homeConfig.brandBadge)}
               alt=""
               className="w-8 h-8 rounded-lg object-cover border border-amber-400/30"
             />
@@ -1309,13 +1295,21 @@ export default function App() {
                 <button
                   key={item.id}
                   onClick={() => setActiveTab(item.id)}
-                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs border ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs border ${
                     active
                       ? "bg-amber-400/20 border-amber-400/40 text-amber-300 font-semibold"
                       : "bg-slate-900/80 border-slate-800 text-slate-300 hover:text-white"
                   } ${btnAnim}`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  {item.logoUrl ? (
+                    <img
+                      src={item.logoUrl}
+                      alt=""
+                      className="w-4 h-4 rounded object-cover border border-amber-400/40"
+                    />
+                  ) : (
+                    <Icon className="w-3.5 h-3.5" />
+                  )}
                   {item.label}
                   {item.badge > 0 && (
                     <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-bold">
@@ -1855,8 +1849,8 @@ export default function App() {
                 {[
                   { id: "ALL", label: "Tümü" },
                   { id: "PINNED", label: "Sabitli" },
-                  { id: "LFT", label: "LFT (Takım Arıyorum)" },
-                  { id: "LFP", label: "LFP (Oyuncu Arıyorum)" },
+                  { id: "LFT", label: "Takım Arıyorum" },
+                  { id: "LFP", label: "Oyuncu Arıyorum" },
                 ].map((f) => (
                   <button
                     key={f.id}
@@ -1884,7 +1878,7 @@ export default function App() {
                   e.preventDefault();
                   if (!postTitle.trim()) return;
                   if (postType === "lfp" && !isCaptain) {
-                    return notify("Oyuncu arama (LFP) ilanını sadece takım kaptanları açabilir.", "err");
+                    return notify("Oyuncu arama ilanını sadece takım kaptanları açabilir.", "err");
                   }
                   await addDoc(collection(db, "posts"), {
                     type: postType,
@@ -1905,8 +1899,8 @@ export default function App() {
               >
                 <div className="flex flex-wrap gap-2">
                   <select value={postType} onChange={(e) => setPostType(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs">
-                    <option value="lft">LFT (Takım Arıyorum)</option>
-                    {isCaptain && <option value="lfp">LFP (Oyuncu Arıyorum)</option>}
+                    <option value="lft">Takım Arıyorum</option>
+                    {isCaptain && <option value="lfp">Oyuncu Arıyorum</option>}
                   </select>
                   <input value={postTitle} onChange={(e) => setPostTitle(e.target.value)} placeholder="İlan başlığı" className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
                 </div>
@@ -1930,7 +1924,9 @@ export default function App() {
                   <div key={post.id} className={`rounded-2xl border p-4 space-y-2.5 ${post.pinned ? "bg-amber-950/20 border-amber-400/40" : "bg-[#0E1525] border-slate-800"}`}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[11px] px-2 py-0.5 rounded bg-amber-400/15 text-amber-300 font-bold uppercase">{post.type || "LFT"}</span>
+                        <span className="text-[11px] px-2 py-0.5 rounded bg-amber-400/15 text-amber-300 font-bold">
+                          {isLfp ? "Oyuncu Arıyorum" : "Takım Arıyorum"}
+                        </span>
                         <h3 className="font-bold text-sm">{post.title}</h3>
                         {post.teamName && (
                           <button onClick={() => post.teamId && openTeamPage(post.teamId)} className="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-200 hover:text-amber-300">
@@ -2008,7 +2004,7 @@ export default function App() {
               const pendingReg = myTeam
                 ? registrations.find((r) => r.tournamentId === t.id && r.teamId === myTeam.id && r.status === "pending")
                 : null;
-              const isMatchDay = (t.mode || "registration") === "matchday";
+              const isClosed = (t.mode || "registration") === "matchday";
 
               return (
                 <div key={t.id} className="bg-[#0E1525] border border-slate-800 rounded-2xl overflow-hidden">
@@ -2018,12 +2014,12 @@ export default function App() {
                       <h3 className="font-bold">{t.title}</h3>
                       <span
                         className={`text-[11px] px-2.5 py-0.5 rounded-full border font-semibold ${
-                          isMatchDay
-                            ? "bg-rose-500/15 text-rose-200 border-rose-400/40"
+                          isClosed
+                            ? "bg-slate-800 text-slate-300 border-slate-700"
                             : "bg-sky-500/15 text-sky-200 border-sky-400/40"
                         }`}
                       >
-                        {isMatchDay ? "Maç Günü" : "Kayıt Açık"}
+                        {isClosed ? "Kayıt Kapalı" : "Kayıt Açık"}
                       </span>
                     </div>
                     <p className="text-xs text-slate-400">
@@ -2041,7 +2037,7 @@ export default function App() {
                         <span className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold">
                           Başvuru Beklemede
                         </span>
-                      ) : isCaptain && !isMatchDay ? (
+                      ) : isCaptain && !isClosed ? (
                         <button onClick={() => registerForTournament(t)} className={`px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>
                           Başvur
                         </button>
@@ -2060,7 +2056,7 @@ export default function App() {
           const pendingReg = myTeam
             ? registrations.find((r) => r.tournamentId === inspectedTournament.id && r.teamId === myTeam.id && r.status === "pending")
             : null;
-          const isMatchDay = (inspectedTournament.mode || "registration") === "matchday";
+          const isClosed = (inspectedTournament.mode || "registration") === "matchday";
 
           return (
             <div className="space-y-5">
@@ -2078,22 +2074,11 @@ export default function App() {
                 <div className="p-6 md:p-8 space-y-6">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`text-xs px-3 py-1 rounded-full border font-semibold ${
-                            isMatchDay
-                              ? "bg-rose-500/15 text-rose-200 border-rose-400/40"
-                              : "bg-sky-500/15 text-sky-200 border-sky-400/40"
-                          }`}
-                        >
-                          {isMatchDay ? "Maç Günü Modu" : "Kayıt Modu"}
+                      {isApproved && (
+                        <span className="inline-flex items-center gap-1 text-xs px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 font-semibold">
+                          <CheckCircle className="w-3.5 h-3.5" /> Takımınız Onaylandı
                         </span>
-                        {isApproved && (
-                          <span className="text-xs px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 font-semibold flex items-center gap-1">
-                            <CheckCircle className="w-3.5 h-3.5" /> Takımınız Kayıtlı & Onaylı
-                          </span>
-                        )}
-                      </div>
+                      )}
                       <h1 className="text-2xl md:text-3xl font-black">{inspectedTournament.title}</h1>
                       <p className="text-xs text-slate-400 flex items-center gap-2">
                         <Calendar className="w-3.5 h-3.5 text-amber-400" />
@@ -2102,7 +2087,7 @@ export default function App() {
                     </div>
 
                     <div className="flex flex-wrap gap-2">
-                      {!isApproved && !pendingReg && isCaptain && !isMatchDay && (
+                      {!isApproved && !pendingReg && isCaptain && !isClosed && (
                         <button
                           onClick={() => registerForTournament(inspectedTournament)}
                           className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}
@@ -2118,103 +2103,41 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => setDetailViewMode("registration")}
-                      className={`px-3.5 py-2 rounded-xl text-xs border ${
-                        effectiveDetailMode === "registration"
-                          ? "bg-sky-500/20 border-sky-400/50 text-sky-200 font-semibold"
-                          : "bg-slate-900 border-slate-800 text-slate-300"
-                      } ${btnAnim}`}
-                    >
-                      Kayıt & Kurallar
-                    </button>
-                    <button
-                      onClick={() => setDetailViewMode("matchday")}
-                      className={`px-3.5 py-2 rounded-xl text-xs border flex items-center gap-1.5 ${
-                        effectiveDetailMode === "matchday"
-                          ? "bg-rose-500/20 border-rose-400/50 text-rose-200 font-semibold"
-                          : "bg-slate-900 border-slate-800 text-slate-300"
-                      } ${btnAnim}`}
-                    >
-                      <Swords className="w-4 h-4" /> Maç Günü Ekranı
-                    </button>
-                  </div>
-
-                  {effectiveDetailMode === "registration" ? (
-                    <div className="space-y-4">
-                      {inspectedTournament.rules && (
-                        <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-1.5">
-                          <h2 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Turnuva Kuralları</h2>
-                          <p className="text-sm text-slate-200 whitespace-pre-line">{inspectedTournament.rules}</p>
-                        </div>
-                      )}
-                      <div className="space-y-2.5">
-                        <h2 className="text-xs font-bold text-amber-300 uppercase tracking-wider">
-                          Onaylanan Takımlar ({approvedTeams.length})
-                        </h2>
-                        {approvedTeams.length === 0 ? (
-                          <p className="text-xs text-slate-400">Henüz onaylanan takım yok.</p>
-                        ) : (
-                          approvedTeams.map((item, idx) => (
-                            <div key={item.teamId} className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-2xl px-4 py-3 text-xs">
-                              <div
-                                onClick={() => openTeamPage(item.teamId)}
-                                className={`flex items-center gap-3 ${btnAnim}`}
-                              >
-                                <span className="w-7 h-7 rounded-lg bg-amber-400/15 text-amber-300 font-black flex items-center justify-center">
-                                  {idx + 1}
-                                </span>
-                                <img src={item.teamLogo || makeAvatar(item.teamName)} alt="" className="w-8 h-8 rounded-lg object-cover" />
-                                <span className="font-bold text-sm text-white">{item.teamName}</span>
-                              </div>
-                              {isAdmin && (
-                                <button onClick={() => removeApprovedTeam(inspectedTournament.id, item.teamId)} className="text-red-300 hover:underline">
-                                  Kaldır
-                                </button>
-                              )}
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-4">
-                      <div className="bg-rose-950/25 border border-rose-400/30 rounded-2xl p-5 space-y-2">
-                        <p className="text-sm font-bold text-rose-200 flex items-center gap-2">
-                          <Swords className="w-4 h-4" /> Maç Günü Merkezi
-                        </p>
-                        <p className="text-sm text-slate-200 whitespace-pre-line">
-                          {inspectedTournament.matchDayInfo || "Lobi kodu, harita sırası ve maç saati duyurusu henüz eklenmedi."}
-                        </p>
-                      </div>
-                      <div className="space-y-2.5">
-                        <h2 className="text-xs font-bold text-amber-300 uppercase tracking-wider">
-                          Sahaya Çıkan Takımlar
-                        </h2>
-                        {approvedTeams.length === 0 ? (
-                          <p className="text-xs text-slate-400">Onaylı takım bulunmuyor.</p>
-                        ) : (
-                          <div className="grid sm:grid-cols-2 gap-3">
-                            {approvedTeams.map((item, idx) => (
-                              <div
-                                key={item.teamId}
-                                onClick={() => openTeamPage(item.teamId)}
-                                className={`flex items-center justify-between bg-slate-950 border border-slate-800 rounded-2xl px-4 py-3 text-xs ${btnAnim}`}
-                              >
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <span className="font-black text-amber-400 text-sm">#{idx + 1}</span>
-                                  <img src={item.teamLogo || makeAvatar(item.teamName)} alt="" className="w-8 h-8 rounded-lg object-cover" />
-                                  <span className="font-bold text-sm truncate">{item.teamName}</span>
-                                </div>
-                                <span className="text-slate-400">Kadro →</span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+                  {inspectedTournament.rules && (
+                    <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-1.5">
+                      <h2 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Turnuva Kuralları</h2>
+                      <p className="text-sm text-slate-200 whitespace-pre-line">{inspectedTournament.rules}</p>
                     </div>
                   )}
+
+                  <div className="space-y-2.5">
+                    <h2 className="text-xs font-bold text-amber-300 uppercase tracking-wider">
+                      Onaylanan Takımlar ({approvedTeams.length})
+                    </h2>
+                    {approvedTeams.length === 0 ? (
+                      <p className="text-xs text-slate-400">Henüz onaylanan takım yok.</p>
+                    ) : (
+                      approvedTeams.map((item, idx) => (
+                        <div key={item.teamId} className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-2xl px-4 py-3 text-xs">
+                          <div
+                            onClick={() => openTeamPage(item.teamId)}
+                            className={`flex items-center gap-3 ${btnAnim}`}
+                          >
+                            <span className="w-7 h-7 rounded-lg bg-amber-400/15 text-amber-300 font-black flex items-center justify-center">
+                              {idx + 1}
+                            </span>
+                            <img src={item.teamLogo || makeAvatar(item.teamName)} alt="" className="w-8 h-8 rounded-lg object-cover" />
+                            <span className="font-bold text-sm text-white">{item.teamName}</span>
+                          </div>
+                          {isAdmin && (
+                            <button onClick={() => removeApprovedTeam(inspectedTournament.id, item.teamId)} className="text-red-300 hover:underline">
+                              Kaldır
+                            </button>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
               </section>
             </div>
@@ -2724,12 +2647,11 @@ export default function App() {
                       <input value={editTourForm.date} onChange={(e) => setEditTourForm({ ...editTourForm, date: e.target.value })} placeholder="Tarih" className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm" />
                       <input value={editTourForm.prize} onChange={(e) => setEditTourForm({ ...editTourForm, prize: e.target.value })} placeholder="Ödül" className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm" />
                       <select value={editTourForm.mode} onChange={(e) => setEditTourForm({ ...editTourForm, mode: e.target.value })} className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs">
-                        <option value="registration">Kayıt Modu</option>
-                        <option value="matchday">Maç Günü Modu</option>
+                        <option value="registration">Kayıt Açık</option>
+                        <option value="matchday">Kayıt Kapalı</option>
                       </select>
                     </div>
                     <input value={editTourForm.rules} onChange={(e) => setEditTourForm({ ...editTourForm, rules: e.target.value })} placeholder="Kurallar" className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm" />
-                    <textarea value={editTourForm.matchDayInfo} onChange={(e) => setEditTourForm({ ...editTourForm, matchDayInfo: e.target.value })} placeholder="Maç günü notları / lobi bilgisi / fikstür" className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm" />
                     <div className="flex gap-2">
                       <label className={`px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs cursor-pointer ${btnAnim}`}>
                         Afiş Değiştir
@@ -2744,11 +2666,11 @@ export default function App() {
                   <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3 rounded-xl text-xs">
                     <div>
                       <span className="font-semibold">{t.title}</span>
-                      <span className="text-slate-400"> · {(t.mode || "registration") === "matchday" ? "Maç Günü" : "Kayıt"} · {(t.approvedTeams || []).length} Takım</span>
+                      <span className="text-slate-400"> · {(t.mode || "registration") === "matchday" ? "Kapalı" : "Açık"} · {(t.approvedTeams || []).length} Takım</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <button onClick={() => toggleTournamentMode(t)} className="px-2.5 py-1 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200">
-                        {(t.mode || "registration") === "matchday" ? "Kayda Al" : "Maç Günü"}
+                        {(t.mode || "registration") === "matchday" ? "Kayda Aç" : "Kaydı Kapat"}
                       </button>
                       <button
                         onClick={() => {
