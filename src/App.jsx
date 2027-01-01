@@ -3,6 +3,8 @@ import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   signOut,
 } from "firebase/auth";
 import {
@@ -20,6 +22,7 @@ import {
   Home,
   Shield,
   Users,
+  UserCheck,
   Trophy,
   Newspaper,
   BookOpen,
@@ -49,6 +52,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Images,
+  MailCheck,
+  KeyRound,
+  RefreshCw,
 } from "lucide-react";
 import { auth, db, ADMIN_EMAIL } from "./firebase";
 
@@ -58,6 +64,40 @@ const makeAvatar = (label = "PK") =>
   )}`;
 
 const fallbackTagFromUid = (uid = "") => `Konsolcu_${uid.slice(0, 5) || "Yeni"}`;
+
+const BLOCKED_EMAIL_DOMAINS = new Set([
+  "mailinator.com",
+  "tempmail.com",
+  "10minutemail.com",
+  "guerrillamail.com",
+  "guerrillamail.info",
+  "yopmail.com",
+  "trashmail.com",
+  "getnada.com",
+  "sharklasers.com",
+  "dispostable.com",
+  "fakeinbox.com",
+  "maildrop.cc",
+  "temp-mail.org",
+]);
+
+function validateRealEmail(rawEmail) {
+  const email = (rawEmail || "").trim().toLowerCase();
+  const parts = email.split("@");
+  if (parts.length !== 2) return "Geçerli bir e-posta adresi girin.";
+  const [local, domain] = parts;
+  if (!local || local.length < 2 || !domain.includes(".")) {
+    return "Geçerli bir e-posta adresi girin.";
+  }
+  const tld = domain.split(".").pop();
+  if (!tld || tld.length < 2 || /^\d+$/.test(tld)) {
+    return "E-posta uzantısı geçersiz görünüyor.";
+  }
+  if (BLOCKED_EMAIL_DOMAINS.has(domain)) {
+    return "Geçici veya sahte e-posta adresleriyle kayıt olunamaz.";
+  }
+  return null;
+}
 
 function fileToCompressedDataUrl(file, maxSize = 440, quality = 0.72) {
   return new Promise((resolve, reject) => {
@@ -106,17 +146,19 @@ const DEFAULT_HOME = {
 export default function App() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [authMode, setAuthMode] = useState("login");
+  const [authMode, setAuthMode] = useState("login"); // login | register | reset
   const [emailInput, setEmailInput] = useState("");
   const [passInput, setPassInput] = useState("");
   const [tagInput, setTagInput] = useState("");
   const [platformInput, setPlatformInput] = useState("PS5");
   const [roleInput, setRoleInput] = useState("Fragger / Saldırı");
   const [authError, setAuthError] = useState("");
+  const [authInfo, setAuthInfo] = useState("");
   const [busy, setBusy] = useState(false);
 
   // Firestore collections
   const [users, setUsers] = useState([]);
+  const [deletedUsers, setDeletedUsers] = useState([]);
   const [teams, setTeams] = useState([]);
   const [tournaments, setTournaments] = useState([]);
   const [registrations, setRegistrations] = useState([]);
@@ -130,8 +172,10 @@ export default function App() {
   const [homeSlides, setHomeSlides] = useState([]);
   const [slideIndex, setSlideIndex] = useState(0);
 
-  // Navigation & modals
+  // Navigation, search & modals
   const [activeTab, setActiveTab] = useState("home");
+  const [playerSearch, setPlayerSearch] = useState("");
+  const [playerPlatformFilter, setPlayerPlatformFilter] = useState("ALL");
   const [selectedNews, setSelectedNews] = useState(null);
   const [inspectedTeamId, setInspectedTeamId] = useState(null);
   const [inspectedUserId, setInspectedUserId] = useState(null);
@@ -158,7 +202,7 @@ export default function App() {
   const [postDesc, setPostDesc] = useState("");
 
   // Admin forms
-  const [adminSubTab, setAdminSubTab] = useState("home");
+  const [adminSubTab, setAdminSubTab] = useState("users");
   const [homeBadgeInput, setHomeBadgeInput] = useState(DEFAULT_HOME.badge);
   const [homeTitleInput, setHomeTitleInput] = useState(DEFAULT_HOME.title);
   const [homeSubtitleInput, setHomeSubtitleInput] = useState(DEFAULT_HOME.subtitle);
@@ -200,11 +244,12 @@ export default function App() {
       setUser(u);
       if (!u) {
         resetLocalState();
-      } else {
+      } else if (u.emailVerified) {
         try {
           await setDoc(
             doc(db, "users", u.uid),
             {
+              email: (u.email || "").toLowerCase(),
               gamerTag: fallbackTagFromUid(u.uid),
               platform: "PS5",
               role: "Squad Oyuncusu",
@@ -236,6 +281,7 @@ export default function App() {
     const byTime = (a, b) => (a.createdAt || 0) - (b.createdAt || 0);
     const unsubs = [
       safeSub("users", setUsers),
+      safeSub("deletedUsers", setDeletedUsers),
       safeSub("teams", setTeams),
       safeSub("tournaments", setTournaments, (a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
       safeSub("registrations", setRegistrations),
@@ -285,6 +331,15 @@ export default function App() {
     !!user?.email &&
     user.email.toLowerCase() === (ADMIN_EMAIL || "").toLowerCase();
 
+  const isDeletedAccount = useMemo(() => {
+    if (!user) return false;
+    return deletedUsers.some(
+      (d) =>
+        d.id === user.uid ||
+        (user.email && (d.email || "").toLowerCase() === user.email.toLowerCase())
+    );
+  }, [deletedUsers, user]);
+
   const myTeam = useMemo(
     () => teams.find((t) => t.members?.includes(user?.uid)) || null,
     [teams, user]
@@ -301,6 +356,20 @@ export default function App() {
     () => users.find((u) => u.id === inspectedUserId) || null,
     [users, inspectedUserId]
   );
+
+  const filteredPlayers = useMemo(() => {
+    const q = playerSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      if (u.banned) return false;
+      if (playerPlatformFilter !== "ALL" && (u.platform || "PS5") !== playerPlatformFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const tag = (u.gamerTag || fallbackTagFromUid(u.id)).toLowerCase();
+      const role = (u.role || "").toLowerCase();
+      return tag.includes(q) || role.includes(q);
+    });
+  }, [users, playerSearch, playerPlatformFilter]);
 
   useEffect(() => {
     if (!user) return;
@@ -326,11 +395,28 @@ export default function App() {
   const handleAuth = async (e) => {
     e.preventDefault();
     setAuthError("");
+    setAuthInfo("");
+    const emailErr = validateRealEmail(emailInput);
+    if (emailErr) {
+      setAuthError(emailErr);
+      return;
+    }
+
     resetLocalState();
     setBusy(true);
     try {
+      const cleanEmail = emailInput.trim().toLowerCase();
+
+      if (authMode === "reset") {
+        await sendPasswordResetEmail(auth, cleanEmail);
+        setAuthInfo(
+          "Şifre sıfırlama bağlantısı e-posta adresinize gönderildi. Spam klasörünü de kontrol edin."
+        );
+        return;
+      }
+
       if (authMode === "login") {
-        await signInWithEmailAndPassword(auth, emailInput.trim(), passInput);
+        await signInWithEmailAndPassword(auth, cleanEmail, passInput);
         setActiveTab("home");
         notify("Giriş başarılı.");
       } else {
@@ -338,14 +424,12 @@ export default function App() {
           setAuthError("Lütfen bir oyuncu adı girin.");
           return;
         }
-        const cred = await createUserWithEmailAndPassword(
-          auth,
-          emailInput.trim(),
-          passInput
-        );
+        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, passInput);
+        await sendEmailVerification(cred.user);
         await setDoc(
           doc(db, "users", cred.user.uid),
           {
+            email: cleanEmail,
             gamerTag: tagInput.trim(),
             platform: platformInput,
             role: roleInput,
@@ -358,14 +442,45 @@ export default function App() {
           },
           { merge: true }
         );
-        setActiveTab("profile");
-        notify("Hesabın oluşturuldu!");
+        setAuthInfo(
+          "Kayıt alındı! Doğrulama bağlantısı e-postana gönderildi. Onayladıktan sonra giriş yap."
+        );
+        setAuthMode("login");
       }
       setEmailInput("");
       setPassInput("");
       setTagInput("");
     } catch (err) {
       setAuthError(`${err.code || "hata"}: ${err.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resendVerification = async () => {
+    if (!auth.currentUser) return;
+    setBusy(true);
+    try {
+      await sendEmailVerification(auth.currentUser);
+      notify("Doğrulama e-postası tekrar gönderildi.");
+    } catch (err) {
+      notify(`Gönderilemedi (${err.code || "hata"})`, "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const refreshVerificationStatus = async () => {
+    if (!auth.currentUser) return;
+    setBusy(true);
+    try {
+      await auth.currentUser.reload();
+      setUser(auth.currentUser);
+      if (auth.currentUser.emailVerified) {
+        notify("E-postan doğrulandı!");
+      } else {
+        notify("Henüz doğrulanmamış görünüyor. Maildeki bağlantıya tıkla.", "err");
+      }
     } finally {
       setBusy(false);
     }
@@ -600,6 +715,28 @@ export default function App() {
   };
 
   // Admin actions
+  const deleteUserCompletely = async (targetUser) => {
+    if (!isAdmin || targetUser.id === user?.uid) return;
+    try {
+      const ut = userTeamOf(targetUser);
+      if (ut) {
+        await updateDoc(doc(db, "teams", ut.id), {
+          members: arrayRemove(targetUser.id),
+        }).catch(() => {});
+      }
+      await setDoc(doc(db, "deletedUsers", targetUser.id), {
+        email: (targetUser.email || "").toLowerCase(),
+        gamerTag: targetUser.gamerTag || fallbackTagFromUid(targetUser.id),
+        deletedAt: Date.now(),
+      });
+      await deleteDoc(doc(db, "users", targetUser.id));
+      if (inspectedUserId === targetUser.id) setInspectedUserId(null);
+      notify("Kullanıcı silindi ve listeden kaldırıldı.");
+    } catch (err) {
+      notify(`Kullanıcı silinemedi (${err.code || "hata"})`, "err");
+    }
+  };
+
   const saveHomeConfig = async (e) => {
     e.preventDefault();
     try {
@@ -730,18 +867,57 @@ export default function App() {
     );
   }
 
-  if (currentProfile?.banned && !isAdmin) {
+  if ((currentProfile?.banned || isDeletedAccount) && !isAdmin) {
     return (
       <div className="min-h-screen bg-[#0F1115] flex items-center justify-center p-6">
         <div className="bg-[#1A1D24] border border-red-500/40 rounded-2xl p-8 max-w-md text-center">
           <Ban className="w-12 h-12 text-red-500 mx-auto mb-3" />
-          <h1 className="text-2xl font-bold text-white mb-2">Hesabınız Yasaklandı</h1>
+          <h1 className="text-2xl font-bold text-white mb-2">
+            {isDeletedAccount ? "Hesabınız Silindi" : "Hesabınız Yasaklandı"}
+          </h1>
           <button
             onClick={handleLogout}
             className={`bg-red-600 text-white px-5 py-2.5 rounded-lg font-semibold mt-4 ${btnAnim}`}
           >
             Çıkış Yap
           </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (user && !user.emailVerified && !isAdmin) {
+    return (
+      <div className="min-h-screen bg-[#0F1115] text-gray-100 flex items-center justify-center p-6">
+        <div className="bg-[#1A1D24] border border-[#F2A900]/40 rounded-2xl p-8 max-w-md text-center space-y-4">
+          <MailCheck className="w-12 h-12 text-[#F2A900] mx-auto" />
+          <h1 className="text-2xl font-black">E-posta Doğrulaması Gerekli</h1>
+          <p className="text-sm text-gray-300">
+            <b>{user.email}</b> adresine doğrulama bağlantısı gönderildi. Onayladıktan sonra
+            aşağıdan durumu yenile.
+          </p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button
+              onClick={refreshVerificationStatus}
+              disabled={busy}
+              className={`bg-[#F2A900] text-[#0F1115] font-bold px-4 py-2.5 rounded-xl text-sm flex items-center gap-1.5 ${btnAnim}`}
+            >
+              <RefreshCw className="w-4 h-4" /> Doğruladım, Yenile
+            </button>
+            <button
+              onClick={resendVerification}
+              disabled={busy}
+              className={`bg-white/10 text-white font-semibold px-4 py-2.5 rounded-xl text-sm ${btnAnim}`}
+            >
+              Tekrar Gönder
+            </button>
+            <button
+              onClick={handleLogout}
+              className={`bg-red-600/20 text-red-300 font-semibold px-4 py-2.5 rounded-xl text-sm ${btnAnim}`}
+            >
+              Çıkış
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -785,6 +961,7 @@ export default function App() {
           <nav className="flex flex-wrap items-center gap-1.5 text-sm">
             {[
               { id: "home", label: "Ana Sayfa", icon: Home },
+              { id: "players", label: "Oyuncular", icon: UserCheck },
               { id: "news", label: "Haberler", icon: Newspaper },
               { id: "teams", label: "Takımlar", icon: Users },
               { id: "market", label: "İlanlar", icon: Search },
@@ -1075,11 +1252,20 @@ export default function App() {
         {activeTab === "auth" && !user && (
           <div className="max-w-md mx-auto bg-[#1A1D24]/95 border border-white/10 rounded-2xl p-6">
             <h2 className="text-xl font-bold mb-4 text-center">
-              {authMode === "login" ? "Giriş Yap" : "Hesap Oluştur"}
+              {authMode === "login"
+                ? "Giriş Yap"
+                : authMode === "register"
+                ? "Hesap Oluştur"
+                : "Şifre Sıfırlama"}
             </h2>
             {authError && (
               <div className="bg-red-500/15 border border-red-500/40 text-red-300 text-sm p-3 rounded-lg mb-4">
                 {authError}
+              </div>
+            )}
+            {authInfo && (
+              <div className="bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-sm p-3 rounded-lg mb-4">
+                {authInfo}
               </div>
             )}
             <form onSubmit={handleAuth} className="space-y-3">
@@ -1119,32 +1305,57 @@ export default function App() {
               <input
                 type="email"
                 className="w-full bg-[#0F1115] border border-white/10 rounded-lg px-3 py-2 text-sm"
-                placeholder="E-posta (başkalarına görünmez)"
+                placeholder="Gerçek e-posta adresi (doğrulama gider)"
                 value={emailInput}
                 onChange={(e) => setEmailInput(e.target.value)}
                 required
               />
-              <input
-                type="password"
-                className="w-full bg-[#0F1115] border border-white/10 rounded-lg px-3 py-2 text-sm"
-                placeholder="Şifre (en az 6 karakter)"
-                value={passInput}
-                onChange={(e) => setPassInput(e.target.value)}
-                required
-              />
+              {authMode !== "reset" && (
+                <input
+                  type="password"
+                  className="w-full bg-[#0F1115] border border-white/10 rounded-lg px-3 py-2 text-sm"
+                  placeholder="Şifre (en az 6 karakter)"
+                  value={passInput}
+                  onChange={(e) => setPassInput(e.target.value)}
+                  required
+                />
+              )}
               <button
                 disabled={busy}
-                className={`w-full bg-[#F2A900] text-[#0F1115] font-bold py-2.5 rounded-lg ${btnAnim}`}
+                className={`w-full bg-[#F2A900] text-[#0F1115] font-bold py-2.5 rounded-lg flex items-center justify-center gap-1.5 ${btnAnim}`}
               >
-                {authMode === "login" ? "Giriş Yap" : "Kayıt Ol"}
+                {authMode === "reset" && <KeyRound className="w-4 h-4" />}
+                {authMode === "login"
+                  ? "Giriş Yap"
+                  : authMode === "register"
+                  ? "Kayıt Ol & Doğrulama Gönder"
+                  : "Sıfırlama Maili Gönder"}
               </button>
             </form>
-            <button
-              onClick={() => setAuthMode(authMode === "login" ? "register" : "login")}
-              className={`w-full text-center text-sm text-gray-400 hover:text-[#F2A900] mt-4 ${btnAnim}`}
-            >
-              {authMode === "login" ? "Hesabın yok mu? Kayıt ol" : "Giriş yap"}
-            </button>
+            <div className="flex flex-col gap-2 mt-4 text-sm text-center">
+              {authMode !== "reset" && (
+                <button
+                  onClick={() => {
+                    setAuthError("");
+                    setAuthInfo("");
+                    setAuthMode(authMode === "login" ? "register" : "login");
+                  }}
+                  className={`text-gray-400 hover:text-[#F2A900] ${btnAnim}`}
+                >
+                  {authMode === "login" ? "Hesabın yok mu? Kayıt ol" : "Giriş yap"}
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  setAuthError("");
+                  setAuthInfo("");
+                  setAuthMode(authMode === "reset" ? "login" : "reset");
+                }}
+                className={`text-gray-400 hover:text-[#F2A900] ${btnAnim}`}
+              >
+                {authMode === "reset" ? "Giriş ekranına dön" : "Şifremi unuttum"}
+              </button>
+            </div>
           </div>
         )}
 
@@ -1170,21 +1381,20 @@ export default function App() {
               </div>
               <div className="relative z-10 flex flex-wrap gap-3">
                 <button
-                  onClick={() => setActiveTab("teams")}
+                  onClick={() => setActiveTab("players")}
                   className={`bg-[#F2A900] text-[#0F1115] font-bold px-5 py-3 rounded-xl text-sm ${btnAnim}`}
                 >
-                  Takımları Keşfet
+                  Oyuncu Listesi
                 </button>
                 <button
-                  onClick={() => setActiveTab("chat")}
+                  onClick={() => setActiveTab("teams")}
                   className={`bg-white/10 hover:bg-white/15 text-white font-semibold px-5 py-3 rounded-xl text-sm ${btnAnim}`}
                 >
-                  Sohbete Gir
+                  Takımları Keşfet
                 </button>
               </div>
             </section>
 
-            {/* Continuous Slideshow */}
             {homeSlides.length > 0 && activeSlide && (
               <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#1A1D24] h-72 md:h-96">
                 <img
@@ -1283,6 +1493,83 @@ export default function App() {
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {/* PLAYERS LIST */}
+        {activeTab === "players" && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h1 className="text-2xl font-black flex items-center gap-2">
+                <UserCheck className="text-[#F2A900]" /> Oyuncu Listesi ({filteredPlayers.length})
+              </h1>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  className="bg-[#1A1D24] border border-white/10 rounded-xl px-3.5 py-2 text-sm"
+                  placeholder="Oyuncu veya rol ara..."
+                  value={playerSearch}
+                  onChange={(e) => setPlayerSearch(e.target.value)}
+                />
+                <select
+                  className="bg-[#1A1D24] border border-white/10 rounded-xl px-3 py-2 text-sm"
+                  value={playerPlatformFilter}
+                  onChange={(e) => setPlayerPlatformFilter(e.target.value)}
+                >
+                  <option value="ALL">Tüm Konsollar</option>
+                  <option value="PS5">PS5</option>
+                  <option value="PS4">PS4</option>
+                  <option value="Xbox Series X|S">Xbox Series X|S</option>
+                  <option value="Xbox One">Xbox One</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4">
+              {filteredPlayers.map((p) => {
+                const tag = p.gamerTag || fallbackTagFromUid(p.id);
+                const ut = userTeamOf(p);
+                return (
+                  <div
+                    key={p.id}
+                    className="bg-[#1A1D24] border border-white/10 hover:border-[#F2A900]/40 rounded-2xl p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={p.avatarUrl || makeAvatar(tag)}
+                        alt={tag}
+                        className="w-12 h-12 rounded-full object-cover border border-[#F2A900]/50"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-bold text-white truncate">{tag}</div>
+                        <div className="text-xs text-gray-400 truncate">
+                          {p.platform || "PS5"} • {p.role || "Squad Oyuncusu"}
+                        </div>
+                        <div className="text-[11px] text-[#F2A900] truncate">
+                          {ut ? `Takım: ${ut.name}` : "Takımsız"}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => setInspectedUserId(p.id)}
+                        className={`flex-1 bg-white/10 hover:bg-white/20 text-xs font-semibold py-2 rounded-lg flex items-center justify-center gap-1 ${btnAnim}`}
+                      >
+                        <Eye className="w-3.5 h-3.5" /> Profil
+                      </button>
+                      {user && p.id !== user.uid && (
+                        <button
+                          onClick={() => openDmWith(p.id)}
+                          className={`bg-[#F2A900] text-[#0F1115] text-xs font-bold px-3 py-2 rounded-lg flex items-center gap-1 ${btnAnim}`}
+                        >
+                          <Send className="w-3.5 h-3.5" /> DM
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -1676,7 +1963,7 @@ export default function App() {
           </div>
         )}
 
-        {/* CHAT WITH CLEAR SENDER IDENTITY */}
+        {/* CHAT */}
         {activeTab === "chat" && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1709,7 +1996,7 @@ export default function App() {
                 <div className="bg-[#1A1D24] border border-white/10 rounded-2xl p-3 space-y-1.5">
                   <div className="text-xs font-bold text-gray-400 px-2 py-1">Kişiler</div>
                   {users
-                    .filter((u) => u.id !== user?.uid)
+                    .filter((u) => u.id !== user?.uid && !u.banned)
                     .sort((a, b) =>
                       dmContacts.includes(b.id) ? 1 : dmContacts.includes(a.id) ? -1 : 0
                     )
@@ -1946,13 +2233,13 @@ export default function App() {
             </h1>
             <div className="flex flex-wrap gap-2">
               {[
+                { id: "users", label: "Oyuncular (Ban / Sil)" },
                 { id: "home", label: "Ana Sayfa & Slayt" },
                 { id: "tournaments", label: "Turnuva & Onay" },
                 { id: "news", label: "Haber" },
                 { id: "rules", label: "Kurallar" },
                 { id: "awards", label: "Ödül Ver" },
                 { id: "teams", label: "Takımlar" },
-                { id: "users", label: "Oyuncular" },
               ].map((s) => (
                 <button
                   key={s.id}
@@ -1967,6 +2254,56 @@ export default function App() {
                 </button>
               ))}
             </div>
+
+            {adminSubTab === "users" && (
+              <div className="space-y-2">
+                {users.map((u) => {
+                  const ut = userTeamOf(u);
+                  const tag = u.gamerTag || fallbackTagFromUid(u.id);
+                  return (
+                    <div
+                      key={u.id}
+                      className="flex flex-wrap justify-between items-center gap-2 bg-[#1A1D24] p-3 rounded text-sm"
+                    >
+                      <span>
+                        <b>{tag}</b> {u.email && `(${u.email})`}{" "}
+                        {ut && `[${ut.name}]`}{" "}
+                        {u.banned && (
+                          <span className="text-red-400 font-bold">BANLI</span>
+                        )}
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          onClick={() =>
+                            updateDoc(doc(db, "users", u.id), { avatarUrl: "" })
+                          }
+                          className={`bg-amber-600/20 text-amber-300 px-3 py-1 rounded flex items-center gap-1 ${btnAnim}`}
+                        >
+                          <ImageOff className="w-3.5 h-3.5" /> Fotoğrafı Kaldır
+                        </button>
+                        <button
+                          onClick={() =>
+                            updateDoc(doc(db, "users", u.id), { banned: !u.banned })
+                          }
+                          className={`bg-red-600/20 text-red-400 px-3 py-1 rounded flex items-center gap-1 ${btnAnim}`}
+                        >
+                          <Ban className="w-3.5 h-3.5" />{" "}
+                          {u.banned ? "Banı Kaldır" : "Banla"}
+                        </button>
+                        {u.id !== user.uid && (
+                          <button
+                            onClick={() => deleteUserCompletely(u)}
+                            className={`bg-red-700 text-white px-3 py-1 rounded flex items-center gap-1 ${btnAnim}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Sil
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             {adminSubTab === "home" && (
               <div className="grid md:grid-cols-2 gap-5">
@@ -2314,47 +2651,6 @@ export default function App() {
                     </div>
                   </div>
                 ))}
-              </div>
-            )}
-
-            {adminSubTab === "users" && (
-              <div className="space-y-2">
-                {users.map((u) => {
-                  const ut = userTeamOf(u);
-                  const tag = u.gamerTag || fallbackTagFromUid(u.id);
-                  return (
-                    <div
-                      key={u.id}
-                      className="flex justify-between items-center bg-[#1A1D24] p-3 rounded text-sm"
-                    >
-                      <span>
-                        <b>{tag}</b> {ut && `[${ut.name}]`}{" "}
-                        {u.banned && (
-                          <span className="text-red-400 font-bold">BANLI</span>
-                        )}
-                      </span>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() =>
-                            updateDoc(doc(db, "users", u.id), { avatarUrl: "" })
-                          }
-                          className={`bg-amber-600/20 text-amber-300 px-3 py-1 rounded flex items-center gap-1 ${btnAnim}`}
-                        >
-                          <ImageOff className="w-3.5 h-3.5" /> Fotoğrafı Kaldır
-                        </button>
-                        <button
-                          onClick={() =>
-                            updateDoc(doc(db, "users", u.id), { banned: !u.banned })
-                          }
-                          className={`bg-red-600/20 text-red-400 px-3 py-1 rounded flex items-center gap-1 ${btnAnim}`}
-                        >
-                          <Ban className="w-3.5 h-3.5" />{" "}
-                          {u.banned ? "Banı Kaldır" : "Banla"}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
               </div>
             )}
           </div>
