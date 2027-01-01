@@ -230,7 +230,6 @@ export default function App() {
   const [postApplications, setPostApplications] = useState([]);
   const [news, setNews] = useState([]);
   const [posts, setPosts] = useState([]);
-  const [globalMessages, setGlobalMessages] = useState([]);
   const [teamMessages, setTeamMessages] = useState([]);
   const [dmMessages, setDmMessages] = useState([]);
   const [homeConfig, setHomeConfig] = useState(DEFAULT_HOME);
@@ -250,7 +249,7 @@ export default function App() {
   const [inspectedUserId, setInspectedUserId] = useState(null);
   const [notice, setNotice] = useState(null);
 
-  const [chatChannel, setChatChannel] = useState("global");
+  const [chatChannel, setChatChannel] = useState("dm");
   const [dmPeerId, setDmPeerId] = useState("");
   const [chatText, setChatText] = useState("");
   const chatEndRef = useRef(null);
@@ -303,6 +302,7 @@ export default function App() {
     setDmPeerId("");
     setDmMessages([]);
     setTeamMessages([]);
+    setChatChannel("dm");
   };
 
   useEffect(() => {
@@ -359,11 +359,7 @@ export default function App() {
           const rows = s.docs.map((d) => ({ id: d.id, ...d.data() }));
           setter(sorter ? rows.sort(sorter) : rows);
         },
-        (err) => {
-          if (colName === "messages") {
-            notify(`Genel sohbet okunamıyor (${err.code || "permission-denied"})`, "err");
-          }
-        }
+        () => {}
       );
 
     const byTime = (a, b) => (a.createdAt || 0) - (b.createdAt || 0);
@@ -377,7 +373,6 @@ export default function App() {
       safeSub("postApplications", setPostApplications, (a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
       safeSub("news", setNews, (a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
       safeSub("posts", setPosts, (a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
-      safeSub("messages", setGlobalMessages, byTime),
       safeSub("homeSlides", setHomeSlides, byTime),
       onSnapshot(
         doc(db, "homeConfig", "main"),
@@ -418,6 +413,12 @@ export default function App() {
       setPostType("lft");
     }
   }, [isCaptain, postType]);
+
+  useEffect(() => {
+    if (!myTeam && chatChannel === "team") {
+      setChatChannel("dm");
+    }
+  }, [myTeam, chatChannel]);
 
   // Team chat subscription
   useEffect(() => {
@@ -608,7 +609,6 @@ export default function App() {
 
   const currentClearKey = useMemo(() => {
     if (!user) return "";
-    if (chatChannel === "global") return `${user.uid}__global`;
     if (chatChannel === "team") return `${user.uid}__team_${myTeam?.id || "none"}`;
     return `${user.uid}__dm_${dmThreadKey(user.uid, dmPeerId || "none")}`;
   }, [user, chatChannel, myTeam, dmPeerId]);
@@ -626,9 +626,7 @@ export default function App() {
 
   const activeChatList = useMemo(() => {
     const raw =
-      chatChannel === "global"
-        ? globalMessages
-        : chatChannel === "team"
+      chatChannel === "team"
         ? teamMessages
         : dmMessages.filter((m) => m.threadKey === dmThreadKey(user?.uid || "", dmPeerId || ""));
     const cutoff = Number(clearedChats[currentClearKey] || 0);
@@ -637,7 +635,7 @@ export default function App() {
       const ts = Number(m.createdAt || 0);
       return ts === 0 || ts > cutoff;
     });
-  }, [chatChannel, globalMessages, teamMessages, dmMessages, user, dmPeerId, clearedChats, currentClearKey]);
+  }, [chatChannel, teamMessages, dmMessages, user, dmPeerId, clearedChats, currentClearKey]);
 
   useEffect(() => {
     if (activeTab === "chat") {
@@ -1032,15 +1030,7 @@ export default function App() {
     const senderAvatar = currentProfile?.avatarUrl || makeAvatar(senderTag);
     const now = Date.now();
     try {
-      if (chatChannel === "global") {
-        await addDoc(collection(db, "messages"), {
-          text,
-          senderId: activeAuthUser.uid,
-          senderTag,
-          senderAvatar,
-          createdAt: now,
-        });
-      } else if (chatChannel === "team") {
+      if (chatChannel === "team") {
         if (!myTeam) return notify("Önce bir takıma katılın.", "err");
         await addDoc(collection(db, "teamMessages"), {
           teamId: myTeam.id,
@@ -1050,7 +1040,7 @@ export default function App() {
           senderAvatar,
           createdAt: now,
         });
-      } else if (chatChannel === "dm") {
+      } else {
         if (!dmPeerId || dmPeerId === activeAuthUser.uid) {
           return notify("Önce bir kişi seçin.", "err");
         }
@@ -1135,6 +1125,13 @@ export default function App() {
           50% { transform: translateX(18px); }
           100% { transform: translateY(110vh) translateX(-12px); }
         }
+        @keyframes pageSoftIn {
+          0% { opacity: 0; transform: translateY(8px); }
+          100% { opacity: 1; transform: translateY(0); }
+        }
+        .page-transition {
+          animation: pageSoftIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
         .snow-flake {
           position: fixed;
           top: -20px;
@@ -1167,7 +1164,7 @@ export default function App() {
 
       {notice && (
         <div
-          className={`fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl border text-xs font-medium shadow-xl ${
+          className={`fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl border text-xs font-medium shadow-xl page-transition ${
             notice.type === "err"
               ? "bg-red-950/95 border-red-500/40 text-red-200"
               : "bg-emerald-950/95 border-emerald-500/40 text-emerald-200"
@@ -1263,7 +1260,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
+      <main key={activeTab} className="max-w-6xl mx-auto px-4 py-6 space-y-6 page-transition">
         {activeTab === "auth" && !user && (
           <form onSubmit={handleAuth} className="max-w-md mx-auto bg-[#0E1525] border border-slate-800 rounded-2xl p-6 space-y-3">
             <h2 className="text-lg font-bold">
@@ -1719,9 +1716,8 @@ export default function App() {
             <div className="p-3 border-b border-slate-800/90 bg-[#0E1525] flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 {[
-                  { id: "global", label: "Genel" },
-                  { id: "team", label: "Takım" },
                   { id: "dm", label: "Özel DM", badge: unreadDmCount },
+                  ...(myTeam ? [{ id: "team", label: "Takım" }] : []),
                 ].map((ch) => (
                   <button
                     key={ch.id}
@@ -1796,7 +1792,7 @@ export default function App() {
                   return (
                     <div
                       key={m.id}
-                      className={`flex items-end gap-2.5 ${isMine ? "justify-end" : "justify-start"}`}
+                      className={`flex items-end gap-2.5 page-transition ${isMine ? "justify-end" : "justify-start"}`}
                     >
                       {!isMine && (
                         <img
@@ -2126,7 +2122,7 @@ export default function App() {
       </main>
 
       {inspectedUser && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setInspectedUserId(null)}>
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 page-transition" onClick={() => setInspectedUserId(null)}>
           <div className="bg-[#0E1525] border border-slate-700 rounded-2xl max-w-md w-full overflow-hidden" onClick={(e) => e.stopPropagation()}>
             {inspectedUser.bannerUrl && <img src={inspectedUser.bannerUrl} alt="" className="w-full h-28 object-cover" />}
             <div className="p-5 space-y-4">
@@ -2180,7 +2176,7 @@ export default function App() {
       )}
 
       {selectedNews && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setSelectedNewsId(null)}>
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 page-transition" onClick={() => setSelectedNewsId(null)}>
           <div className="bg-[#0E1525] border border-slate-700 rounded-2xl max-w-lg w-full overflow-hidden" onClick={(e) => e.stopPropagation()}>
             {selectedNews.imageUrl && <img src={selectedNews.imageUrl} alt="" className="w-full h-48 object-cover" />}
             <div className="p-5 space-y-2">
@@ -2195,7 +2191,7 @@ export default function App() {
       )}
 
       {inspectedTournament && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setInspectedTournamentId(null)}>
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 page-transition" onClick={() => setInspectedTournamentId(null)}>
           <div className="bg-[#0E1525] border border-slate-700 rounded-2xl max-w-lg w-full overflow-hidden" onClick={(e) => e.stopPropagation()}>
             {inspectedTournament.imageUrl && <img src={inspectedTournament.imageUrl} alt="" className="w-full h-48 object-cover" />}
             <div className="p-5 space-y-3">
@@ -2211,7 +2207,7 @@ export default function App() {
       )}
 
       {inspectedTeam && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setInspectedTeamId(null)}>
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 page-transition" onClick={() => setInspectedTeamId(null)}>
           <div className="bg-[#0E1525] border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
