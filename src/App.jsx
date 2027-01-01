@@ -69,7 +69,7 @@ import {
 import { auth, db, ADMIN_EMAIL } from "./firebase";
 
 const makeAvatar = (label = "PK") =>
-  `https://ui-avatars.com/api/?background=111315&color=E85A2A&bold=true&name=${encodeURIComponent(
+  `https://ui-avatars.com/api/?background=121A29&color=FBBF24&bold=true&name=${encodeURIComponent(
     (label || "PK").slice(0, 16)
   )}`;
 
@@ -120,15 +120,21 @@ function validateRealEmail(rawEmail) {
   return null;
 }
 
-function fileToCompressedDataUrl(file, maxSize = 440, quality = 0.72) {
+function fileToCompressedDataUrl(file, maxSize = 440, quality = 0.76) {
   return new Promise((resolve, reject) => {
     if (!file || !file.type.startsWith("image/")) {
       reject(new Error("Lütfen geçerli bir görsel dosyası seçin."));
       return;
     }
+    const preserveAlpha =
+      file.type === "image/png" || file.type === "image/webp" || file.type === "image/svg+xml";
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("Dosya okunamadı."));
     reader.onload = () => {
+      if (file.type === "image/svg+xml") {
+        resolve(String(reader.result || ""));
+        return;
+      }
       const img = new Image();
       img.onerror = () => reject(new Error("Görsel işlenemedi."));
       img.onload = () => {
@@ -137,10 +143,13 @@ function fileToCompressedDataUrl(file, maxSize = 440, quality = 0.72) {
         canvas.width = Math.max(1, Math.round(img.width * scale));
         canvas.height = Math.max(1, Math.round(img.height * scale));
         const ctx = canvas.getContext("2d");
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const out = canvas.toDataURL("image/jpeg", quality);
-        if (out.length > 850000) {
-          reject(new Error("Görsel çok büyük, daha küçük bir dosya seçin."));
+        const out = preserveAlpha
+          ? canvas.toDataURL("image/png")
+          : canvas.toDataURL("image/jpeg", quality);
+        if (out.length > 900000) {
+          reject(new Error("Görsel çok büyük, daha küçük veya sıkıştırılmış bir dosya seçin."));
           return;
         }
         resolve(out);
@@ -176,15 +185,15 @@ const DEFAULT_HOME = {
 const STATUS_META = {
   approved: {
     label: "Onaylandı",
-    cls: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    cls: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30",
   },
   rejected: {
     label: "Reddedildi",
-    cls: "bg-red-50 text-red-700 border-red-200",
+    cls: "bg-red-500/15 text-red-300 border-red-400/30",
   },
   pending: {
     label: "Beklemede",
-    cls: "bg-amber-50 text-amber-800 border-amber-200",
+    cls: "bg-amber-500/15 text-amber-300 border-amber-400/30",
   },
 };
 
@@ -199,17 +208,17 @@ const SLIDE_TARGETS = [
 ];
 
 const SNOWFLAKES = [
-  { left: "4%", size: 7, dur: "11s", delay: "0s", op: 0.75 },
-  { left: "12%", size: 5, dur: "14s", delay: "-3s", op: 0.55 },
-  { left: "21%", size: 8, dur: "12s", delay: "-6s", op: 0.7 },
-  { left: "30%", size: 4, dur: "16s", delay: "-2s", op: 0.45 },
-  { left: "39%", size: 7, dur: "13s", delay: "-8s", op: 0.65 },
-  { left: "48%", size: 6, dur: "15s", delay: "-4s", op: 0.6 },
-  { left: "57%", size: 8, dur: "11.5s", delay: "-7s", op: 0.75 },
-  { left: "66%", size: 5, dur: "14.5s", delay: "-1s", op: 0.5 },
-  { left: "75%", size: 7, dur: "12.5s", delay: "-9s", op: 0.7 },
-  { left: "84%", size: 6, dur: "13.5s", delay: "-5s", op: 0.6 },
-  { left: "92%", size: 8, dur: "15.5s", delay: "-3.5s", op: 0.65 },
+  { left: "4%", size: 7, dur: "11s", delay: "0s", op: 0.72 },
+  { left: "12%", size: 5, dur: "14s", delay: "-3s", op: 0.5 },
+  { left: "21%", size: 8, dur: "12s", delay: "-6s", op: 0.68 },
+  { left: "30%", size: 4, dur: "16s", delay: "-2s", op: 0.42 },
+  { left: "39%", size: 7, dur: "13s", delay: "-8s", op: 0.62 },
+  { left: "48%", size: 6, dur: "15s", delay: "-4s", op: 0.56 },
+  { left: "57%", size: 8, dur: "11.5s", delay: "-7s", op: 0.7 },
+  { left: "66%", size: 5, dur: "14.5s", delay: "-1s", op: 0.48 },
+  { left: "75%", size: 7, dur: "12.5s", delay: "-9s", op: 0.66 },
+  { left: "84%", size: 6, dur: "13.5s", delay: "-5s", op: 0.58 },
+  { left: "92%", size: 8, dur: "15.5s", delay: "-3.5s", op: 0.62 },
 ];
 
 export default function App() {
@@ -1225,7 +1234,7 @@ export default function App() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-[#F7F6F3] text-[#111315] flex items-center justify-center font-bold">
+      <div className="min-h-screen bg-[#0B0F17] text-slate-100 flex items-center justify-center font-bold">
         Yükleniyor...
       </div>
     );
@@ -1233,10 +1242,10 @@ export default function App() {
 
   if ((currentProfile?.banned || isDeletedAccount) && !isAdmin) {
     return (
-      <div className="min-h-screen bg-[#F7F6F3] flex items-center justify-center p-6">
-        <div className="bg-white border border-red-200 rounded-lg p-8 max-w-md text-center">
-          <Ban className="w-12 h-12 text-red-600 mx-auto mb-3" />
-          <h1 className="text-2xl font-bold text-[#111315] mb-2">
+      <div className="min-h-screen bg-[#0B0F17] flex items-center justify-center p-6">
+        <div className="bg-[#121A29] border border-red-500/30 rounded-lg p-8 max-w-md text-center">
+          <Ban className="w-12 h-12 text-red-400 mx-auto mb-3" />
+          <h1 className="text-2xl font-bold text-white mb-2">
             {isDeletedAccount ? "Hesabınız Silindi" : "Hesabınız Yasaklandı"}
           </h1>
           <button
@@ -1252,11 +1261,11 @@ export default function App() {
 
   if (user && !user.emailVerified && !isAdmin) {
     return (
-      <div className="min-h-screen bg-[#F7F6F3] text-[#111315] flex items-center justify-center p-6">
-        <div className="bg-white border border-black/10 rounded-lg p-8 max-w-md text-center space-y-4">
-          <MailCheck className="w-12 h-12 text-[#E85A2A] mx-auto" />
+      <div className="min-h-screen bg-[#0B0F17] text-slate-100 flex items-center justify-center p-6">
+        <div className="bg-[#121A29] border border-white/10 rounded-lg p-8 max-w-md text-center space-y-4">
+          <MailCheck className="w-12 h-12 text-amber-400 mx-auto" />
           <h1 className="text-2xl font-black">E-posta Doğrulaması Gerekli</h1>
-          <p className="text-sm text-gray-600">
+          <p className="text-sm text-slate-300">
             <b>{user.email}</b> adresine doğrulama bağlantısı gönderildi. Onayladıktan sonra
             durumu yenile.
           </p>
@@ -1264,20 +1273,20 @@ export default function App() {
             <button
               onClick={refreshVerificationStatus}
               disabled={busy}
-              className={`bg-[#E85A2A] text-white font-bold px-4 py-2.5 rounded-md text-sm flex items-center gap-1.5 ${btnAnim}`}
+              className={`bg-amber-500 text-[#0B0F17] font-bold px-4 py-2.5 rounded-md text-sm flex items-center gap-1.5 ${btnAnim}`}
             >
               <RefreshCw className="w-4 h-4" /> Doğruladım, Yenile
             </button>
             <button
               onClick={resendVerification}
               disabled={busy}
-              className={`bg-black/5 text-[#111315] font-semibold px-4 py-2.5 rounded-md text-sm ${btnAnim}`}
+              className={`bg-white/10 text-white font-semibold px-4 py-2.5 rounded-md text-sm ${btnAnim}`}
             >
               Tekrar Gönder
             </button>
             <button
               onClick={handleLogout}
-              className={`bg-red-50 text-red-700 font-semibold px-4 py-2.5 rounded-md text-sm ${btnAnim}`}
+              className={`bg-red-500/20 text-red-300 font-semibold px-4 py-2.5 rounded-md text-sm ${btnAnim}`}
             >
               Çıkış
             </button>
@@ -1309,7 +1318,7 @@ export default function App() {
   const myAwardsNormalized = normalizeAwards(currentProfile?.awards);
 
   return (
-    <div className="min-h-screen bg-[#F7F6F3] text-[#111315] relative">
+    <div className="min-h-screen bg-[#0B0F17] text-slate-100 relative selection:bg-amber-400/30 selection:text-amber-200">
       <style>{`
         @keyframes pkTabEnter {
           from { opacity: 0; transform: translateY(8px); }
@@ -1325,8 +1334,8 @@ export default function App() {
           position: fixed;
           top: -12vh;
           border-radius: 9999px;
-          background: #ffffff;
-          box-shadow: 0 0 6px rgba(148, 163, 184, 0.55);
+          background: #e0f2fe;
+          box-shadow: 0 0 8px rgba(125, 211, 252, 0.55);
           pointer-events: none;
           z-index: 40;
           animation-name: pkSnowFall;
@@ -1357,8 +1366,8 @@ export default function App() {
 
       {/* Header */}
       <header
-        className={`sticky top-0 z-30 bg-[#F7F6F3]/95 backdrop-blur border-b ${
-          snowActive ? "border-sky-300/80 shadow-[0_1px_0_rgba(186,230,253,0.9)]" : "border-black/10"
+        className={`sticky top-0 z-30 bg-[#0F1622]/90 backdrop-blur-md border-b ${
+          snowActive ? "border-sky-400/25 shadow-[0_1px_18px_rgba(56,189,248,0.08)]" : "border-white/10"
         }`}
       >
         <div className="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -1374,22 +1383,22 @@ export default function App() {
               <img
                 src={homeConfig.brandLogoUrl}
                 alt={homeConfig.brandTitle}
-                className="w-9 h-9 rounded-md object-cover border border-black/15"
+                className="w-10 h-10 rounded-md object-contain bg-transparent p-0.5"
               />
             ) : (
-              <div className="w-9 h-9 rounded-md bg-[#111315] text-white flex items-center justify-center font-black">
+              <div className="w-10 h-10 rounded-md bg-gradient-to-br from-amber-400 to-[#E85A2A] text-[#0B0F17] flex items-center justify-center font-black shadow">
                 {homeConfig.brandBadge || "PK"}
               </div>
             )}
             <div>
-              <div className="font-black tracking-tight text-[#111315] leading-none flex items-center gap-1.5">
+              <div className="font-black tracking-tight text-white leading-none flex items-center gap-1.5">
                 <span>
                   {homeConfig.brandTitle || "PUBG"}{" "}
-                  <span className="text-[#E85A2A]">{homeConfig.brandAccent || "KONSOL"}</span>
+                  <span className="text-amber-400">{homeConfig.brandAccent || "KONSOL"}</span>
                 </span>
-                {snowActive && <Snowflake className="w-3.5 h-3.5 text-sky-500" />}
+                {snowActive && <Snowflake className="w-3.5 h-3.5 text-sky-300" />}
               </div>
-              <div className="text-[11px] text-gray-500">
+              <div className="text-[11px] text-slate-400">
                 {teams.length} Takım • {users.length} Oyuncu
               </div>
             </div>
@@ -1416,8 +1425,8 @@ export default function App() {
                   }}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium ${btnAnim} ${
                     activeTab === item.id
-                      ? "bg-[#111315] text-white"
-                      : "text-gray-700 hover:bg-black/5"
+                      ? "bg-amber-400 text-[#0B0F17] font-bold"
+                      : "text-slate-300 hover:bg-white/10"
                   }`}
                 >
                   <Icon className="w-4 h-4" />
@@ -1431,8 +1440,8 @@ export default function App() {
                 onClick={() => setActiveTab("myteam")}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium ${btnAnim} ${
                   activeTab === "myteam"
-                    ? "bg-[#111315] text-white"
-                    : "text-gray-700 hover:bg-black/5"
+                    ? "bg-amber-400 text-[#0B0F17] font-bold"
+                    : "text-slate-300 hover:bg-white/10"
                 }`}
               >
                 <Shield className="w-4 h-4" />
@@ -1447,13 +1456,13 @@ export default function App() {
                   className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium ${btnAnim} ${
                     activeTab === "profile"
                       ? "bg-[#E85A2A] text-white"
-                      : "bg-white border border-black/10 text-[#111315]"
+                      : "bg-[#121A29] border border-white/15 text-slate-100"
                   }`}
                 >
                   <User className="w-4 h-4" />
                   {currentProfile?.gamerTag || fallbackTagFromUid(user.uid)}
                   {myInvites.length > 0 && (
-                    <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] bg-red-600 text-white font-bold">
+                    <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] bg-red-500 text-white font-bold">
                       {myInvites.length}
                     </span>
                   )}
@@ -1464,7 +1473,7 @@ export default function App() {
                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold ${btnAnim} ${
                       activeTab === "admin"
                         ? "bg-red-600 text-white"
-                        : "bg-red-50 text-red-700 border border-red-200"
+                        : "bg-red-500/15 text-red-300 border border-red-400/30"
                     }`}
                   >
                     <Lock className="w-4 h-4" />
@@ -1473,7 +1482,7 @@ export default function App() {
                 )}
                 <button
                   onClick={handleLogout}
-                  className={`p-2 rounded-md text-gray-600 hover:bg-black/5 ${btnAnim}`}
+                  className={`p-2 rounded-md text-slate-400 hover:bg-white/10 hover:text-white ${btnAnim}`}
                   title="Çıkış Yap"
                 >
                   <LogOut className="w-4 h-4" />
@@ -1482,7 +1491,7 @@ export default function App() {
             ) : (
               <button
                 onClick={() => setActiveTab("auth")}
-                className={`bg-[#E85A2A] text-white px-3.5 py-1.5 rounded-md font-bold ${btnAnim}`}
+                className={`bg-gradient-to-r from-amber-400 to-[#E85A2A] text-[#0B0F17] px-3.5 py-1.5 rounded-md font-black ${btnAnim}`}
               >
                 Giriş / Kayıt
               </button>
@@ -1494,8 +1503,10 @@ export default function App() {
       {/* Toast */}
       {notice && (
         <div
-          className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-md font-semibold shadow-lg text-sm pk-tab-anim ${
-            notice.type === "err" ? "bg-red-600 text-white" : "bg-[#111315] text-white"
+          className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-md font-semibold shadow-xl text-sm border pk-tab-anim ${
+            notice.type === "err"
+              ? "bg-red-600 text-white border-red-400/40"
+              : "bg-[#121A29] text-amber-300 border-amber-400/40"
           }`}
         >
           {notice.msg}
@@ -1504,62 +1515,62 @@ export default function App() {
 
       {/* Tournament Detail Modal + Standings */}
       {inspectedTournament && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white border border-black/15 rounded-lg max-w-2xl w-full overflow-hidden max-h-[90vh] flex flex-col pk-tab-anim">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#121A29] border border-white/15 rounded-lg max-w-2xl w-full overflow-hidden max-h-[90vh] flex flex-col pk-tab-anim">
             {inspectedTournament.imageUrl && (
               <img
                 src={inspectedTournament.imageUrl}
                 alt={inspectedTournament.title}
-                className="w-full h-56 object-cover border-b border-black/10"
+                className="w-full h-56 object-cover border-b border-white/10"
               />
             )}
             <div className="p-6 space-y-5 overflow-y-auto">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <span className="inline-block text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-sm bg-[#E85A2A]/10 text-[#E85A2A] mb-1">
+                  <span className="inline-block text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-sm bg-amber-400/15 text-amber-300 mb-1">
                     TURNUVA DETAYI
                   </span>
-                  <h2 className="text-2xl font-black text-[#111315]">
+                  <h2 className="text-2xl font-black text-white">
                     {inspectedTournament.title}
                   </h2>
-                  <div className="text-sm text-gray-600 mt-1">
+                  <div className="text-sm text-slate-300 mt-1">
                     Tarih: <b>{inspectedTournament.date || "Belirtilmedi"}</b> • Ödül:{" "}
-                    <b>{inspectedTournament.prize || "Belirtilmedi"}</b>
+                    <b className="text-amber-300">{inspectedTournament.prize || "Belirtilmedi"}</b>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setInspectedTournamentId(null)}
-                  className={`p-2 rounded-md bg-black/5 hover:bg-black/10 ${btnAnim}`}
+                  className={`p-2 rounded-md bg-white/10 hover:bg-white/15 text-white ${btnAnim}`}
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              <div className="bg-[#F7F6F3] border border-black/10 rounded-md p-4 space-y-1.5">
-                <div className="text-xs font-bold uppercase tracking-wider text-gray-500">
+              <div className="bg-[#0B0F17] border border-white/10 rounded-md p-4 space-y-1.5">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
                   Turnuva Kuralları & Format
                 </div>
-                <p className="text-sm text-[#111315] whitespace-pre-wrap">
+                <p className="text-sm text-slate-200 whitespace-pre-wrap">
                   {inspectedTournament.rules ||
                     "Standart konsol squad kuralları geçerlidir."}
                 </p>
               </div>
 
               {(inspectedMyReg?.status === "approved" || isAdmin) && (
-                <div className="bg-emerald-50 border border-emerald-200 rounded-md p-4 text-sm text-emerald-900">
+                <div className="bg-emerald-500/10 border border-emerald-400/30 rounded-md p-4 text-sm text-emerald-200">
                   <b>Lobi Bilgileri:</b>{" "}
                   {inspectedTournament.lobbyInfo || "Henüz girilmedi."}
                 </div>
               )}
 
               {/* Standings Table */}
-              <div className="bg-[#F7F6F3] border border-black/10 rounded-lg p-4 space-y-2.5">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#E85A2A]">
+              <div className="bg-[#0B0F17] border border-white/10 rounded-lg p-4 space-y-2.5">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400">
                   Puan & Sıralama Tablosu
                 </h3>
                 {(inspectedTournament.standings || []).length === 0 ? (
-                  <div className="text-xs text-gray-500">Henüz puan girişi yapılmadı.</div>
+                  <div className="text-xs text-slate-400">Henüz puan girişi yapılmadı.</div>
                 ) : (
                   <div className="space-y-1.5">
                     {[...(inspectedTournament.standings || [])]
@@ -1569,12 +1580,12 @@ export default function App() {
                         return (
                           <div
                             key={row.teamId}
-                            className="flex items-center justify-between bg-white border border-black/10 px-3 py-2 rounded-md text-xs"
+                            className="flex items-center justify-between bg-[#121A29] border border-white/10 px-3 py-2 rounded-md text-xs"
                           >
-                            <div className="font-bold">
+                            <div className="font-bold text-white">
                               #{idx + 1} {tObj?.name || "Takım"}
                             </div>
-                            <span className="font-black text-[#E85A2A]">{row.points} P</span>
+                            <span className="font-black text-amber-400">{row.points} P</span>
                           </div>
                         );
                       })}
@@ -1582,8 +1593,8 @@ export default function App() {
                 )}
 
                 {isAdmin && inspectedRegs.length > 0 && (
-                  <div className="pt-2 border-t border-black/10 space-y-2">
-                    <div className="text-[11px] font-bold text-gray-600">
+                  <div className="pt-2 border-t border-white/10 space-y-2">
+                    <div className="text-[11px] font-bold text-slate-400">
                       Admin Puan Güncelle
                     </div>
                     {inspectedRegs.map((r) => {
@@ -1595,10 +1606,12 @@ export default function App() {
                       const val = standingsDraft[draftKey] ?? existingPts;
                       return (
                         <div key={r.id} className="flex items-center gap-2 text-xs">
-                          <span className="flex-1 font-semibold truncate">{r.teamName}</span>
+                          <span className="flex-1 font-semibold truncate text-slate-200">
+                            {r.teamName}
+                          </span>
                           <input
                             type="number"
-                            className="w-20 bg-white border border-black/15 rounded-sm px-2 py-1"
+                            className="w-20 bg-[#121A29] border border-white/15 text-white rounded-sm px-2 py-1"
                             value={val}
                             onChange={(e) =>
                               setStandingsDraft((p) => ({
@@ -1612,7 +1625,7 @@ export default function App() {
                             onClick={() =>
                               saveStandingsRow(inspectedTournament, r.teamId, val)
                             }
-                            className={`bg-[#111315] text-white px-2.5 py-1 rounded-sm font-semibold ${btnAnim}`}
+                            className={`bg-amber-400 text-[#0B0F17] px-2.5 py-1 rounded-sm font-bold ${btnAnim}`}
                           >
                             Kaydet
                           </button>
@@ -1624,11 +1637,11 @@ export default function App() {
               </div>
 
               <div>
-                <h3 className="text-sm font-bold text-[#111315] mb-2">
+                <h3 className="text-sm font-bold text-white mb-2">
                   Kayıtlı Takımlar ({inspectedRegs.length})
                 </h3>
                 {inspectedRegs.length === 0 ? (
-                  <div className="text-xs text-gray-500 bg-[#F7F6F3] p-3 rounded-md">
+                  <div className="text-xs text-slate-400 bg-[#0B0F17] p-3 rounded-md border border-white/10">
                     Henüz başvuran takım yok.
                   </div>
                 ) : (
@@ -1639,11 +1652,11 @@ export default function App() {
                       return (
                         <div
                           key={r.id}
-                          className="flex flex-wrap items-center justify-between gap-2 bg-[#F7F6F3] border border-black/10 px-3.5 py-2.5 rounded-md text-sm"
+                          className="flex flex-wrap items-center justify-between gap-2 bg-[#0B0F17] border border-white/10 px-3.5 py-2.5 rounded-md text-sm"
                         >
                           <div className="flex items-center gap-2.5">
-                            <span className="font-bold">{r.teamName}</span>
-                            <span className="text-xs text-gray-500">
+                            <span className="font-bold text-white">{r.teamName}</span>
+                            <span className="text-xs text-slate-400">
                               Kaptan: {r.captainTag}
                             </span>
                             {teamObj && (
@@ -1653,7 +1666,7 @@ export default function App() {
                                   setInspectedTournamentId(null);
                                   setInspectedTeamId(teamObj.id);
                                 }}
-                                className={`text-xs text-[#E85A2A] font-semibold underline ${btnAnim}`}
+                                className={`text-xs text-amber-400 font-semibold underline ${btnAnim}`}
                               >
                                 Takımı Gör
                               </button>
@@ -1691,7 +1704,7 @@ export default function App() {
                 )}
               </div>
 
-              <div className="flex flex-wrap justify-between items-center gap-2 pt-2 border-t border-black/10">
+              <div className="flex flex-wrap justify-between items-center gap-2 pt-2 border-t border-white/10">
                 <div className="flex flex-wrap items-center gap-2">
                   {inspectedMyReg ? (
                     <span
@@ -1706,12 +1719,12 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => registerForTournament(inspectedTournament)}
-                      className={`bg-[#E85A2A] text-white font-bold px-4 py-2 rounded-md text-sm ${btnAnim}`}
+                      className={`bg-amber-400 text-[#0B0F17] font-black px-4 py-2 rounded-md text-sm ${btnAnim}`}
                     >
                       Takımını Kaydet ({myTeam.name})
                     </button>
                   ) : (
-                    <span className="text-xs text-gray-500">
+                    <span className="text-xs text-slate-400">
                       Başvuru için takım kaptanı olmalısınız.
                     </span>
                   )}
@@ -1728,7 +1741,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setInspectedTournamentId(null)}
-                  className={`bg-black/5 px-4 py-2 rounded-md text-sm font-semibold ${btnAnim}`}
+                  className={`bg-white/10 text-white px-4 py-2 rounded-md text-sm font-semibold ${btnAnim}`}
                 >
                   Kapat
                 </button>
@@ -1740,18 +1753,18 @@ export default function App() {
 
       {/* Team Inspection Modal */}
       {inspectedTeam && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white border border-black/15 rounded-lg max-w-xl w-full p-6 space-y-5 max-h-[88vh] overflow-y-auto pk-tab-anim">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#121A29] border border-white/15 rounded-lg max-w-xl w-full p-6 space-y-5 max-h-[88vh] overflow-y-auto pk-tab-anim">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-4">
                 <img
                   src={inspectedTeam.logoUrl || makeAvatar(inspectedTeam.name)}
                   alt=""
-                  className="w-16 h-16 rounded-md object-cover border border-black/15"
+                  className="w-16 h-16 rounded-md object-contain bg-white/5 p-1 border border-white/15"
                 />
                 <div>
-                  <h2 className="text-2xl font-black">{inspectedTeam.name}</h2>
-                  <div className="text-xs text-gray-500">
+                  <h2 className="text-2xl font-black text-white">{inspectedTeam.name}</h2>
+                  <div className="text-xs text-slate-400">
                     Kaptan: {inspectedTeam.captainTag} • {(inspectedTeam.members || []).length} Oyuncu
                   </div>
                 </div>
@@ -1759,44 +1772,44 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setInspectedTeamId(null)}
-                className={`p-2 rounded-md bg-black/5 ${btnAnim}`}
+                className={`p-2 rounded-md bg-white/10 text-white ${btnAnim}`}
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {inspectedTeam.bio && (
-              <p className="text-sm text-gray-700 bg-[#F7F6F3] p-3.5 rounded-md">
+              <p className="text-sm text-slate-300 bg-[#0B0F17] border border-white/10 p-3.5 rounded-md">
                 {inspectedTeam.bio}
               </p>
             )}
 
-            <div className="bg-[#F7F6F3] border border-black/10 rounded-lg p-4 space-y-3">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[#E85A2A] flex items-center gap-1.5">
+            <div className="bg-[#0B0F17] border border-white/10 rounded-lg p-4 space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
                 <Award className="w-4 h-4" /> Ödül Vitrini ({inspectedTeamAwards.length})
               </h3>
               {inspectedTeamAwards.length === 0 ? (
-                <div className="text-xs text-gray-500">Henüz ödül tanımlanmamış.</div>
+                <div className="text-xs text-slate-400">Henüz ödül tanımlanmamış.</div>
               ) : (
                 <div className="grid sm:grid-cols-2 gap-2.5">
                   {inspectedTeamAwards.map((a) => (
                     <div
                       key={a.id}
-                      className="bg-white border border-black/10 rounded-md p-3 flex items-center justify-between gap-2.5"
+                      className="bg-[#121A29] border border-white/10 rounded-md p-3 flex items-center justify-between gap-2.5"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         {a.logoUrl ? (
                           <img
                             src={a.logoUrl}
                             alt={a.title}
-                            className="w-10 h-10 rounded-md object-cover border border-black/10 shrink-0"
+                            className="w-10 h-10 rounded-md object-contain bg-transparent shrink-0"
                           />
                         ) : (
-                          <div className="w-10 h-10 rounded-md bg-[#E85A2A]/10 text-[#E85A2A] flex items-center justify-center shrink-0">
+                          <div className="w-10 h-10 rounded-md bg-amber-400/15 text-amber-300 flex items-center justify-center shrink-0">
                             <Award className="w-5 h-5" />
                           </div>
                         )}
-                        <span className="text-xs font-bold text-[#111315] truncate">
+                        <span className="text-xs font-bold text-white truncate">
                           {a.title}
                         </span>
                       </div>
@@ -1804,7 +1817,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => revokeAward("team", inspectedTeam.id, a)}
-                          className={`text-red-600 hover:bg-red-50 p-1.5 rounded-sm shrink-0 ${btnAnim}`}
+                          className={`text-red-400 hover:bg-red-500/15 p-1.5 rounded-sm shrink-0 ${btnAnim}`}
                           title="Ödülü Geri Al"
                         >
                           <Undo2 className="w-3.5 h-3.5" />
@@ -1817,7 +1830,7 @@ export default function App() {
             </div>
 
             <div>
-              <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
                 Kadro
               </h3>
               <div className="space-y-2">
@@ -1832,7 +1845,7 @@ export default function App() {
                         setInspectedTeamId(null);
                         setInspectedUserId(mid);
                       }}
-                      className={`w-full flex items-center justify-between bg-[#F7F6F3] hover:border-[#E85A2A] border border-black/10 p-3 rounded-md text-left ${btnAnim}`}
+                      className={`w-full flex items-center justify-between bg-[#0B0F17] hover:border-amber-400/60 border border-white/10 p-3 rounded-md text-left ${btnAnim}`}
                     >
                       <div className="flex items-center gap-3">
                         <img
@@ -1841,18 +1854,18 @@ export default function App() {
                           className="w-10 h-10 rounded-full object-cover"
                         />
                         <div>
-                          <div className="font-semibold flex items-center gap-1.5">
+                          <div className="font-semibold text-white flex items-center gap-1.5">
                             {tag}
                             {mid === inspectedTeam.captainId && (
-                              <Crown className="w-4 h-4 text-[#E85A2A]" />
+                              <Crown className="w-4 h-4 text-amber-400" />
                             )}
                           </div>
-                          <div className="text-xs text-gray-500">
+                          <div className="text-xs text-slate-400">
                             {m?.platform || "PS5"} • {m?.role || "Oyuncu"}
                           </div>
                         </div>
                       </div>
-                      <span className="text-xs text-[#E85A2A] font-semibold">Profil →</span>
+                      <span className="text-xs text-amber-400 font-semibold">Profil →</span>
                     </button>
                   );
                 })}
@@ -1864,7 +1877,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => joinTeam(inspectedTeam)}
-                  className={`bg-[#E85A2A] text-white font-bold px-4 py-2 rounded-md text-sm ${btnAnim}`}
+                  className={`bg-amber-400 text-[#0B0F17] font-black px-4 py-2 rounded-md text-sm ${btnAnim}`}
                 >
                   Takıma Katıl
                 </button>
@@ -1872,7 +1885,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setInspectedTeamId(null)}
-                className={`bg-black/5 px-4 py-2 rounded-md text-sm font-semibold ${btnAnim}`}
+                className={`bg-white/10 text-white px-4 py-2 rounded-md text-sm font-semibold ${btnAnim}`}
               >
                 Kapat
               </button>
@@ -1883,9 +1896,9 @@ export default function App() {
 
       {/* Player Profile Modal */}
       {inspectedUser && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white border border-black/15 rounded-lg max-w-md w-full overflow-hidden max-h-[88vh] flex flex-col pk-tab-anim">
-            <div className="h-24 bg-[#111315] relative shrink-0">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#121A29] border border-white/15 rounded-lg max-w-md w-full overflow-hidden max-h-[88vh] flex flex-col pk-tab-anim">
+            <div className="h-24 bg-[#0B0F17] relative shrink-0">
               {inspectedUser.bannerUrl && (
                 <img
                   src={inspectedUser.bannerUrl}
@@ -1896,7 +1909,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setInspectedUserId(null)}
-                className={`absolute top-3 right-3 p-1.5 rounded-md bg-white/90 text-[#111315] ${btnAnim}`}
+                className={`absolute top-3 right-3 p-1.5 rounded-md bg-black/60 text-white border border-white/15 ${btnAnim}`}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1909,55 +1922,55 @@ export default function App() {
                     makeAvatar(inspectedUser.gamerTag || fallbackTagFromUid(inspectedUser.id))
                   }
                   alt=""
-                  className="w-16 h-16 rounded-full object-cover border-4 border-white bg-white shadow"
+                  className="w-16 h-16 rounded-full object-cover border-4 border-[#121A29] bg-[#0B0F17] shadow"
                 />
                 <div className="pt-8">
-                  <h2 className="text-xl font-black leading-tight">
+                  <h2 className="text-xl font-black text-white leading-tight">
                     {inspectedUser.gamerTag || fallbackTagFromUid(inspectedUser.id)}
                   </h2>
-                  <div className="text-xs text-gray-500">
+                  <div className="text-xs text-slate-400">
                     {inspectedUser.platform || "PS5"} • {inspectedUser.role || "Oyuncu"}
                   </div>
                 </div>
               </div>
 
               <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
-                <span className="px-2 py-0.5 rounded-sm bg-[#F7F6F3] border border-black/10">
+                <span className="px-2 py-0.5 rounded-sm bg-white/5 border border-white/10 text-slate-200">
                   {inspectedUser.perspective || "TPP"}
                 </span>
-                <span className="px-2 py-0.5 rounded-sm bg-[#E85A2A]/10 text-[#E85A2A]">
+                <span className="px-2 py-0.5 rounded-sm bg-amber-400/15 text-amber-300">
                   {inspectedUser.playstyle || "Agro / Rush"}
                 </span>
-                <span className="px-2 py-0.5 rounded-sm bg-[#F7F6F3] border border-black/10">
+                <span className="px-2 py-0.5 rounded-sm bg-white/5 border border-white/10 text-slate-200">
                   Saat: {inspectedUser.activeHours || "21:00 - 01:00"}
                 </span>
                 {userTeamOf(inspectedUser) && (
-                  <span className="px-2 py-0.5 rounded-sm bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <span className="px-2 py-0.5 rounded-sm bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
                     {userTeamOf(inspectedUser).name}
                   </span>
                 )}
               </div>
 
-              <p className="text-sm text-gray-700 bg-[#F7F6F3] p-3.5 rounded-md">
+              <p className="text-sm text-slate-300 bg-[#0B0F17] border border-white/10 p-3.5 rounded-md">
                 {inspectedUser.bio || "Biyografi eklenmemiş."}
               </p>
 
               {inspectedUserFeatured.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700 flex items-center gap-1">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1">
                     <Sparkles className="w-3.5 h-3.5" /> Öne Çıkan Rozetler
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {inspectedUserFeatured.map((a) => (
                       <div
                         key={a.id}
-                        className="flex items-center gap-1.5 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-md text-xs font-bold text-amber-900"
+                        className="flex items-center gap-1.5 bg-amber-400/15 border border-amber-400/30 px-2.5 py-1 rounded-md text-xs font-bold text-amber-200"
                       >
                         {a.logoUrl && (
                           <img
                             src={a.logoUrl}
                             alt=""
-                            className="w-5 h-5 rounded-sm object-cover"
+                            className="w-5 h-5 rounded-sm object-contain"
                           />
                         )}
                         {a.title}
@@ -1967,38 +1980,38 @@ export default function App() {
                 </div>
               )}
 
-              <div className="bg-[#F7F6F3] border border-black/10 rounded-lg p-3.5 space-y-2.5">
-                <div className="text-xs font-bold uppercase tracking-wider text-[#E85A2A] flex items-center gap-1.5">
+              <div className="bg-[#0B0F17] border border-white/10 rounded-lg p-3.5 space-y-2.5">
+                <div className="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
                   <Award className="w-4 h-4" /> Ödül Vitrini ({inspectedUserAwards.length})
                 </div>
                 {inspectedUserAwards.length === 0 ? (
-                  <div className="text-xs text-gray-500">Henüz ödül yok.</div>
+                  <div className="text-xs text-slate-400">Henüz ödül yok.</div>
                 ) : (
                   <div className="space-y-2">
                     {inspectedUserAwards.map((a) => (
                       <div
                         key={a.id}
-                        className="bg-white border border-black/10 rounded-md p-2.5 flex items-center justify-between gap-2"
+                        className="bg-[#121A29] border border-white/10 rounded-md p-2.5 flex items-center justify-between gap-2"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           {a.logoUrl ? (
                             <img
                               src={a.logoUrl}
                               alt={a.title}
-                              className="w-9 h-9 rounded-md object-cover border border-black/10 shrink-0"
+                              className="w-9 h-9 rounded-md object-contain shrink-0"
                             />
                           ) : (
-                            <div className="w-9 h-9 rounded-md bg-[#E85A2A]/10 text-[#E85A2A] flex items-center justify-center shrink-0">
+                            <div className="w-9 h-9 rounded-md bg-amber-400/15 text-amber-300 flex items-center justify-center shrink-0">
                               <Award className="w-4 h-4" />
                             </div>
                           )}
-                          <span className="text-xs font-bold truncate">{a.title}</span>
+                          <span className="text-xs font-bold text-white truncate">{a.title}</span>
                         </div>
                         {isAdmin && (
                           <button
                             type="button"
                             onClick={() => revokeAward("user", inspectedUser.id, a)}
-                            className={`text-red-600 hover:bg-red-50 p-1.5 rounded-sm shrink-0 ${btnAnim}`}
+                            className={`text-red-400 hover:bg-red-500/15 p-1.5 rounded-sm shrink-0 ${btnAnim}`}
                             title="Ödülü Geri Al"
                           >
                             <Undo2 className="w-3.5 h-3.5" />
@@ -2018,8 +2031,8 @@ export default function App() {
                       onClick={() => toggleFriend(inspectedUser.id)}
                       className={`px-3 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 border ${btnAnim} ${
                         myFriends.includes(inspectedUser.id)
-                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                          : "bg-white text-[#111315] border-black/15"
+                          ? "bg-emerald-500/15 text-emerald-300 border-emerald-400/30"
+                          : "bg-white/5 text-white border-white/15"
                       }`}
                     >
                       {myFriends.includes(inspectedUser.id) ? (
@@ -2036,7 +2049,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => invitePlayerToTeam(inspectedUser)}
-                        className={`px-3 py-2 rounded-md text-xs font-bold bg-[#111315] text-white flex items-center gap-1.5 ${btnAnim}`}
+                        className={`px-3 py-2 rounded-md text-xs font-bold bg-white/15 text-white flex items-center gap-1.5 ${btnAnim}`}
                       >
                         <Mail className="w-3.5 h-3.5" /> Kadroya Davet Et
                       </button>
@@ -2044,7 +2057,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => openDmWith(inspectedUser.id)}
-                      className={`flex-1 bg-[#E85A2A] text-white font-bold py-2 rounded-md text-xs flex items-center justify-center gap-1.5 ${btnAnim}`}
+                      className={`flex-1 bg-amber-400 text-[#0B0F17] font-black py-2 rounded-md text-xs flex items-center justify-center gap-1.5 ${btnAnim}`}
                     >
                       <Send className="w-3.5 h-3.5" /> DM
                     </button>
@@ -2059,8 +2072,8 @@ export default function App() {
       <main key={activeTab} className="max-w-6xl mx-auto px-4 py-8 space-y-6 pk-tab-anim">
         {/* AUTH */}
         {activeTab === "auth" && !user && (
-          <div className="max-w-md mx-auto bg-white border border-black/10 rounded-lg p-6">
-            <h2 className="text-xl font-black mb-4 text-center">
+          <div className="max-w-md mx-auto bg-[#121A29] border border-white/10 rounded-lg p-6">
+            <h2 className="text-xl font-black mb-4 text-center text-white">
               {authMode === "login"
                 ? "Giriş Yap"
                 : authMode === "register"
@@ -2068,12 +2081,12 @@ export default function App() {
                 : "Şifre Sıfırlama"}
             </h2>
             {authError && (
-              <div className="bg-red-50 border border-red-200 text-red-700 text-sm p-3 rounded-md mb-4">
+              <div className="bg-red-500/15 border border-red-400/30 text-red-200 text-sm p-3 rounded-md mb-4">
                 {authError}
               </div>
             )}
             {authInfo && (
-              <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm p-3 rounded-md mb-4">
+              <div className="bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-sm p-3 rounded-md mb-4">
                 {authInfo}
               </div>
             )}
@@ -2081,7 +2094,7 @@ export default function App() {
               {authMode === "register" && (
                 <>
                   <input
-                    className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     placeholder="Oyuncu Adı (PSN / Xbox Tag)"
                     value={tagInput}
                     onChange={(e) => setTagInput(e.target.value)}
@@ -2089,7 +2102,7 @@ export default function App() {
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <select
-                      className="bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                      className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                       value={platformInput}
                       onChange={(e) => setPlatformInput(e.target.value)}
                     >
@@ -2099,7 +2112,7 @@ export default function App() {
                       <option value="Xbox One">Xbox One</option>
                     </select>
                     <select
-                      className="bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                      className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                       value={roleInput}
                       onChange={(e) => setRoleInput(e.target.value)}
                     >
@@ -2113,7 +2126,7 @@ export default function App() {
               )}
               <input
                 type="email"
-                className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                 placeholder="Gerçek e-posta adresi"
                 value={emailInput}
                 onChange={(e) => setEmailInput(e.target.value)}
@@ -2122,7 +2135,7 @@ export default function App() {
               {authMode !== "reset" && (
                 <input
                   type="password"
-                  className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                  className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                   placeholder="Şifre (en az 6 karakter)"
                   value={passInput}
                   onChange={(e) => setPassInput(e.target.value)}
@@ -2131,7 +2144,7 @@ export default function App() {
               )}
               <button
                 disabled={busy}
-                className={`w-full bg-[#E85A2A] text-white font-bold py-2.5 rounded-md flex items-center justify-center gap-1.5 ${btnAnim}`}
+                className={`w-full bg-gradient-to-r from-amber-400 to-[#E85A2A] text-[#0B0F17] font-black py-2.5 rounded-md flex items-center justify-center gap-1.5 ${btnAnim}`}
               >
                 {authMode === "reset" && <KeyRound className="w-4 h-4" />}
                 {authMode === "login"
@@ -2150,7 +2163,7 @@ export default function App() {
                     setAuthInfo("");
                     setAuthMode(authMode === "login" ? "register" : "login");
                   }}
-                  className={`text-gray-600 hover:text-[#E85A2A] ${btnAnim}`}
+                  className={`text-slate-400 hover:text-amber-300 ${btnAnim}`}
                 >
                   {authMode === "login" ? "Hesabın yok mu? Kayıt ol" : "Giriş yap"}
                 </button>
@@ -2162,7 +2175,7 @@ export default function App() {
                   setAuthInfo("");
                   setAuthMode(authMode === "reset" ? "login" : "reset");
                 }}
-                className={`text-gray-600 hover:text-[#E85A2A] ${btnAnim}`}
+                className={`text-slate-400 hover:text-amber-300 ${btnAnim}`}
               >
                 {authMode === "reset" ? "Giriş ekranına dön" : "Şifremi unuttum"}
               </button>
@@ -2174,38 +2187,40 @@ export default function App() {
         {activeTab === "home" && (
           <div className="space-y-7">
             <section
-              className={`relative overflow-hidden bg-white rounded-lg p-8 md:p-12 text-center space-y-4 border ${
-                snowActive ? "border-sky-200 ring-1 ring-sky-100" : "border-black/10"
+              className={`relative overflow-hidden bg-gradient-to-br from-[#121A29] via-[#0F1622] to-[#171E2E] rounded-lg p-8 md:p-12 text-center space-y-4 border ${
+                snowActive
+                  ? "border-sky-400/30 shadow-[0_0_40px_rgba(56,189,248,0.08)]"
+                  : "border-white/10"
               }`}
             >
               {homeConfig.heroImageUrl && (
                 <img
                   src={homeConfig.heroImageUrl}
                   alt=""
-                  className="absolute inset-0 w-full h-full object-cover opacity-15 pointer-events-none"
+                  className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none"
                 />
               )}
               <div className="relative z-10 max-w-2xl mx-auto space-y-4">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest px-3 py-1 rounded-sm bg-[#E85A2A]/10 text-[#E85A2A] border border-[#E85A2A]/20">
-                  {snowActive && <Snowflake className="w-3.5 h-3.5 text-sky-500" />}
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest px-3 py-1 rounded-sm bg-amber-400/15 text-amber-300 border border-amber-400/30">
+                  {snowActive && <Snowflake className="w-3.5 h-3.5 text-sky-300" />}
                   {homeConfig.badge}
                 </span>
-                <h1 className="text-4xl md:text-5xl font-black tracking-tight text-[#111315]">
+                <h1 className="text-4xl md:text-5xl font-black tracking-tight text-white">
                   {homeConfig.title}
                 </h1>
-                <p className="text-sm md:text-base text-gray-600">{homeConfig.subtitle}</p>
+                <p className="text-sm md:text-base text-slate-300">{homeConfig.subtitle}</p>
                 <div className="flex flex-wrap justify-center gap-3 pt-2">
                   <button
                     type="button"
                     onClick={() => setActiveTab("teams")}
-                    className={`bg-[#E85A2A] text-white font-bold px-6 py-3 rounded-md text-sm ${btnAnim}`}
+                    className={`bg-amber-400 text-[#0B0F17] font-black px-6 py-3 rounded-md text-sm ${btnAnim}`}
                   >
                     Takımları Gör →
                   </button>
                   <button
                     type="button"
                     onClick={() => setActiveTab("tournaments")}
-                    className={`bg-white border border-black/15 text-[#111315] font-semibold px-6 py-3 rounded-md text-sm ${btnAnim}`}
+                    className={`bg-white/10 border border-white/15 text-white font-semibold px-6 py-3 rounded-md text-sm ${btnAnim}`}
                   >
                     Turnuvalar
                   </button>
@@ -2217,7 +2232,7 @@ export default function App() {
             {homeSlides.length > 0 && (
               <section className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-block text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-sm bg-black/5 text-gray-700">
+                  <span className="inline-block text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-sm bg-white/10 text-amber-300">
                     {homeConfig.slidesEyebrow}
                   </span>
                   {homeSlides.length > 1 && (
@@ -2230,8 +2245,8 @@ export default function App() {
                           aria-label={`Slayt ${idx + 1}`}
                           className={`h-2 rounded-sm transition-all duration-300 cursor-pointer ${
                             idx === slideIndex
-                              ? "w-6 bg-[#E85A2A]"
-                              : "w-2 bg-black/20 hover:bg-black/40"
+                              ? "w-6 bg-amber-400"
+                              : "w-2 bg-white/25 hover:bg-white/50"
                           }`}
                         />
                       ))}
@@ -2239,7 +2254,7 @@ export default function App() {
                   )}
                 </div>
 
-                <div className="relative overflow-hidden rounded-lg border border-black/10 bg-white h-72 md:h-96">
+                <div className="relative overflow-hidden rounded-lg border border-white/10 bg-[#121A29] h-72 md:h-96">
                   <div
                     className="flex h-full transition-transform duration-500 ease-out"
                     style={{ transform: `translateX(-${slideIndex * 100}%)` }}
@@ -2258,12 +2273,12 @@ export default function App() {
                           alt={slide.title}
                           className="w-full h-full object-cover"
                         />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent flex items-end p-6 pr-28">
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#0B0F17]/90 via-[#0B0F17]/25 to-transparent flex items-end p-6 pr-28">
                           <div>
                             <div className="text-xl md:text-2xl font-black text-white">
                               {slide.title}
                             </div>
-                            <div className="inline-flex items-center gap-1 text-xs font-semibold text-white/90 mt-1">
+                            <div className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300 mt-1">
                               Bölüme git <ExternalLink className="w-3.5 h-3.5" />
                             </div>
                           </div>
@@ -2282,7 +2297,7 @@ export default function App() {
                             (prev) => (prev - 1 + homeSlides.length) % homeSlides.length
                           );
                         }}
-                        className={`p-2.5 rounded-md bg-white/95 text-[#111315] border border-black/15 shadow-sm ${btnAnim}`}
+                        className={`p-2.5 rounded-md bg-[#121A29]/95 text-white border border-white/15 shadow-sm ${btnAnim}`}
                         aria-label="Önceki Slayt"
                       >
                         <ChevronLeft className="w-4 h-4" />
@@ -2293,7 +2308,7 @@ export default function App() {
                           e.stopPropagation();
                           setSlideIndex((prev) => (prev + 1) % homeSlides.length);
                         }}
-                        className={`p-2.5 rounded-md bg-white/95 text-[#111315] border border-black/15 shadow-sm ${btnAnim}`}
+                        className={`p-2.5 rounded-md bg-[#121A29]/95 text-white border border-white/15 shadow-sm ${btnAnim}`}
                         aria-label="Sonraki Slayt"
                       >
                         <ChevronRight className="w-4 h-4" />
@@ -2305,7 +2320,7 @@ export default function App() {
             )}
 
             <section className="space-y-2">
-              <span className="inline-block text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-sm bg-black/5 text-gray-700">
+              <span className="inline-block text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-sm bg-white/10 text-slate-300">
                 {homeConfig.statsEyebrow}
               </span>
               {!collectionsReady ? (
@@ -2313,27 +2328,27 @@ export default function App() {
                   {[0, 1, 2].map((k) => (
                     <div
                       key={k}
-                      className="bg-white border border-black/10 rounded-lg p-5 h-24 animate-pulse"
+                      className="bg-[#121A29] border border-white/10 rounded-lg p-5 h-24 animate-pulse"
                     />
                   ))}
                 </div>
               ) : (
                 <div className="grid md:grid-cols-3 gap-4">
-                  <div className="bg-white border border-black/10 rounded-lg p-5 transition hover:border-[#E85A2A]/50">
-                    <div className="text-xs text-gray-500">Aktif Takım</div>
-                    <div className="text-3xl font-black text-[#E85A2A] mt-1">
+                  <div className="bg-[#121A29] border border-white/10 rounded-lg p-5 transition hover:border-amber-400/50">
+                    <div className="text-xs text-slate-400">Aktif Takım</div>
+                    <div className="text-3xl font-black text-amber-400 mt-1">
                       {teams.length}
                     </div>
                   </div>
-                  <div className="bg-white border border-black/10 rounded-lg p-5 transition hover:border-black/30">
-                    <div className="text-xs text-gray-500">Kayıtlı Oyuncu</div>
-                    <div className="text-3xl font-black text-[#111315] mt-1">
+                  <div className="bg-[#121A29] border border-white/10 rounded-lg p-5 transition hover:border-white/30">
+                    <div className="text-xs text-slate-400">Kayıtlı Oyuncu</div>
+                    <div className="text-3xl font-black text-white mt-1">
                       {users.length}
                     </div>
                   </div>
-                  <div className="bg-white border border-black/10 rounded-lg p-5 transition hover:border-emerald-400">
-                    <div className="text-xs text-gray-500">Turnuva</div>
-                    <div className="text-3xl font-black text-emerald-700 mt-1">
+                  <div className="bg-[#121A29] border border-white/10 rounded-lg p-5 transition hover:border-emerald-400/50">
+                    <div className="text-xs text-slate-400">Turnuva</div>
+                    <div className="text-3xl font-black text-emerald-400 mt-1">
                       {tournaments.length}
                     </div>
                   </div>
@@ -2347,7 +2362,7 @@ export default function App() {
                   setSelectedNewsId(news[0].id);
                   setActiveTab("news");
                 }}
-                className={`bg-white border border-black/10 hover:border-[#E85A2A] rounded-lg overflow-hidden grid md:grid-cols-2 ${btnAnim}`}
+                className={`bg-[#121A29] border border-white/10 hover:border-amber-400/60 rounded-lg overflow-hidden grid md:grid-cols-2 ${btnAnim}`}
               >
                 {news[0].imageUrl && (
                   <img
@@ -2357,12 +2372,12 @@ export default function App() {
                   />
                 )}
                 <div className="p-6 flex flex-col justify-center">
-                  <span className="inline-block w-fit text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-sm bg-[#E85A2A]/10 text-[#E85A2A] mb-2">
+                  <span className="inline-block w-fit text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-sm bg-amber-400/15 text-amber-300 mb-2">
                     {homeConfig.newsEyebrow}
                   </span>
-                  <h2 className="text-2xl font-black mb-2">{news[0].title}</h2>
-                  <p className="text-sm text-gray-600 line-clamp-3">{news[0].body}</p>
-                  <span className="text-xs text-[#E85A2A] font-bold mt-4">
+                  <h2 className="text-2xl font-black text-white mb-2">{news[0].title}</h2>
+                  <p className="text-sm text-slate-300 line-clamp-3">{news[0].body}</p>
+                  <span className="text-xs text-amber-400 font-bold mt-4">
                     Haberi detaylı oku →
                   </span>
                 </div>
@@ -2375,18 +2390,18 @@ export default function App() {
         {activeTab === "players" && (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h1 className="text-2xl font-black flex items-center gap-2">
-                <UserCheck className="text-[#E85A2A]" /> Oyuncu Listesi ({filteredPlayers.length})
+              <h1 className="text-2xl font-black text-white flex items-center gap-2">
+                <UserCheck className="text-amber-400" /> Oyuncu Listesi ({filteredPlayers.length})
               </h1>
               <div className="flex flex-wrap gap-2">
                 <input
-                  className="bg-white border border-black/15 rounded-md px-3.5 py-2 text-sm"
+                  className="bg-[#121A29] border border-white/15 text-white rounded-md px-3.5 py-2 text-sm"
                   placeholder="Oyuncu, rol veya tarz ara..."
                   value={playerSearch}
                   onChange={(e) => setPlayerSearch(e.target.value)}
                 />
                 <select
-                  className="bg-white border border-black/15 rounded-md px-3 py-2 text-sm"
+                  className="bg-[#121A29] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                   value={playerPlatformFilter}
                   onChange={(e) => setPlayerPlatformFilter(e.target.value)}
                 >
@@ -2415,28 +2430,28 @@ export default function App() {
                 return (
                   <div
                     key={p.id}
-                    className="bg-white border border-black/10 hover:border-black/25 transition rounded-lg p-4 flex flex-col justify-between gap-3"
+                    className="bg-[#121A29] border border-white/10 hover:border-amber-400/40 transition rounded-lg p-4 flex flex-col justify-between gap-3"
                   >
                     <div className="flex items-center gap-3">
                       <img
                         src={p.avatarUrl || makeAvatar(tag)}
                         alt={tag}
-                        className="w-12 h-12 rounded-full object-cover border border-black/15"
+                        className="w-12 h-12 rounded-full object-cover border border-white/15"
                       />
                       <div className="min-w-0">
-                        <div className="font-bold truncate flex items-center gap-1.5">
+                        <div className="font-bold text-white truncate flex items-center gap-1.5">
                           {tag}
                           {isFriend && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded-sm bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-sm bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
                               Arkadaş
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-gray-500 truncate">
+                        <div className="text-xs text-slate-400 truncate">
                           {p.platform || "PS5"} • {p.perspective || "TPP"} •{" "}
                           {p.playstyle || "Agro"}
                         </div>
-                        <div className="text-[11px] text-[#E85A2A] font-semibold truncate">
+                        <div className="text-[11px] text-amber-400 font-semibold truncate">
                           {ut ? `Takım: ${ut.name}` : "Takımsız"}
                         </div>
                       </div>
@@ -2445,7 +2460,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setInspectedUserId(p.id)}
-                        className={`flex-1 bg-black/5 hover:bg-black/10 text-xs font-semibold py-2 rounded-md flex items-center justify-center gap-1 ${btnAnim}`}
+                        className={`flex-1 bg-white/10 hover:bg-white/15 text-white text-xs font-semibold py-2 rounded-md flex items-center justify-center gap-1 ${btnAnim}`}
                       >
                         <Eye className="w-3.5 h-3.5" /> Profil
                       </button>
@@ -2456,8 +2471,8 @@ export default function App() {
                             onClick={() => toggleFriend(p.id)}
                             className={`text-xs font-semibold px-2.5 py-2 rounded-md border flex items-center gap-1 ${btnAnim} ${
                               isFriend
-                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                : "bg-white text-[#111315] border-black/15"
+                                ? "bg-emerald-500/15 text-emerald-300 border-emerald-400/30"
+                                : "bg-[#0B0F17] text-white border-white/15"
                             }`}
                             title={isFriend ? "Arkadaşlıktan Çıkar" : "Arkadaş Ekle"}
                           >
@@ -2472,7 +2487,7 @@ export default function App() {
                               type="button"
                               disabled={pendingInvite}
                               onClick={() => invitePlayerToTeam(p)}
-                              className={`text-xs font-semibold px-2.5 py-2 rounded-md bg-[#111315] text-white disabled:opacity-40 ${btnAnim}`}
+                              className={`text-xs font-semibold px-2.5 py-2 rounded-md bg-white/15 text-white disabled:opacity-40 ${btnAnim}`}
                               title={pendingInvite ? "Davet Bekliyor" : "Kadroya Davet Et"}
                             >
                               <Mail className="w-3.5 h-3.5" />
@@ -2481,7 +2496,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => openDmWith(p.id)}
-                            className={`bg-[#E85A2A] text-white text-xs font-bold px-3 py-2 rounded-md flex items-center gap-1 ${btnAnim}`}
+                            className={`bg-amber-400 text-[#0B0F17] text-xs font-black px-3 py-2 rounded-md flex items-center gap-1 ${btnAnim}`}
                           >
                             <Send className="w-3.5 h-3.5" /> DM
                           </button>
@@ -2504,7 +2519,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setSelectedNewsId(null)}
-                    className={`inline-flex items-center gap-1.5 bg-white border border-black/15 px-4 py-2 rounded-md text-sm font-semibold ${btnAnim}`}
+                    className={`inline-flex items-center gap-1.5 bg-[#121A29] border border-white/15 text-white px-4 py-2 rounded-md text-sm font-semibold ${btnAnim}`}
                   >
                     <ArrowLeft className="w-4 h-4" /> Tüm Haberlere Dön
                   </button>
@@ -2518,7 +2533,7 @@ export default function App() {
                     </button>
                   )}
                 </div>
-                <article className="bg-white border border-black/10 rounded-lg overflow-hidden">
+                <article className="bg-[#121A29] border border-white/10 rounded-lg overflow-hidden">
                   {selectedNews.imageUrl && (
                     <img
                       src={selectedNews.imageUrl}
@@ -2527,8 +2542,8 @@ export default function App() {
                     />
                   )}
                   <div className="p-7 space-y-3">
-                    <h1 className="text-3xl font-black">{selectedNews.title}</h1>
-                    <p className="text-gray-700 leading-relaxed whitespace-pre-wrap">
+                    <h1 className="text-3xl font-black text-white">{selectedNews.title}</h1>
+                    <p className="text-slate-300 leading-relaxed whitespace-pre-wrap">
                       {selectedNews.body}
                     </p>
                   </div>
@@ -2536,15 +2551,15 @@ export default function App() {
               </div>
             ) : (
               <>
-                <h1 className="text-2xl font-black flex items-center gap-2">
-                  <Newspaper className="text-[#E85A2A]" /> Haberler & Duyurular
+                <h1 className="text-2xl font-black text-white flex items-center gap-2">
+                  <Newspaper className="text-amber-400" /> Haberler & Duyurular
                 </h1>
                 <div className="grid md:grid-cols-2 gap-4">
                   {news.map((n) => (
                     <article
                       key={n.id}
                       onClick={() => setSelectedNewsId(n.id)}
-                      className={`relative bg-white border border-black/10 hover:border-[#E85A2A] rounded-lg overflow-hidden ${btnAnim}`}
+                      className={`relative bg-[#121A29] border border-white/10 hover:border-amber-400/60 rounded-lg overflow-hidden ${btnAnim}`}
                     >
                       {n.imageUrl && (
                         <img
@@ -2555,7 +2570,7 @@ export default function App() {
                       )}
                       <div className="p-5">
                         <div className="flex items-start justify-between gap-2 mb-2">
-                          <h2 className="text-lg font-bold">{n.title}</h2>
+                          <h2 className="text-lg font-bold text-white">{n.title}</h2>
                           {isAdmin && (
                             <button
                               type="button"
@@ -2563,14 +2578,14 @@ export default function App() {
                                 e.stopPropagation();
                                 deleteNews(n.id);
                               }}
-                              className={`bg-red-50 text-red-700 border border-red-200 px-2.5 py-1 rounded-sm text-xs font-semibold flex items-center gap-1 shrink-0 ${btnAnim}`}
+                              className={`bg-red-500/20 text-red-300 border border-red-400/30 px-2.5 py-1 rounded-sm text-xs font-semibold flex items-center gap-1 shrink-0 ${btnAnim}`}
                             >
                               <Trash2 className="w-3.5 h-3.5" /> Sil
                             </button>
                           )}
                         </div>
-                        <p className="text-gray-600 text-sm line-clamp-3">{n.body}</p>
-                        <div className="text-xs text-[#E85A2A] font-bold mt-3">
+                        <p className="text-slate-300 text-sm line-clamp-3">{n.body}</p>
+                        <div className="text-xs text-amber-400 font-bold mt-3">
                           Detayları aç →
                         </div>
                       </div>
@@ -2585,26 +2600,26 @@ export default function App() {
         {/* TEAMS */}
         {activeTab === "teams" && (
           <div className="space-y-6">
-            <h1 className="text-2xl font-black flex items-center gap-2">
-              <Users className="text-[#E85A2A]" /> Takım Vitrini
+            <h1 className="text-2xl font-black text-white flex items-center gap-2">
+              <Users className="text-amber-400" /> Takım Vitrini
             </h1>
             {user && !myTeam && (
               <form
                 onSubmit={createTeam}
-                className="bg-white border border-black/10 rounded-lg p-5 grid md:grid-cols-4 gap-3"
+                className="bg-[#121A29] border border-white/10 rounded-lg p-5 grid md:grid-cols-4 gap-3"
               >
                 <input
-                  className="bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2.5 text-sm"
+                  className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2.5 text-sm"
                   placeholder="Yeni Takım Adı"
                   value={newTeamName}
                   onChange={(e) => setNewTeamName(e.target.value)}
                   required
                 />
                 <label
-                  className={`flex items-center justify-center gap-2 bg-[#F7F6F3] border border-dashed border-black/25 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
+                  className={`flex items-center justify-center gap-2 bg-[#0B0F17] border border-dashed border-white/25 text-slate-200 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
                 >
-                  <Upload className="w-4 h-4 text-[#E85A2A]" />
-                  <span>{newTeamLogoData ? "Logo Seçildi" : "Logo Yükle"}</span>
+                  <Upload className="w-4 h-4 text-amber-400" />
+                  <span>{newTeamLogoData ? "Logo Seçildi" : "Logo Yükle (PNG/JPG)"}</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -2613,22 +2628,22 @@ export default function App() {
                   />
                 </label>
                 <input
-                  className="bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2.5 text-sm"
+                  className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2.5 text-sm"
                   placeholder="Kısa Açıklama"
                   value={newTeamBio}
                   onChange={(e) => setNewTeamBio(e.target.value)}
                 />
                 <button
                   disabled={busy}
-                  className={`bg-[#E85A2A] text-white font-bold rounded-md px-4 py-2.5 text-sm ${btnAnim}`}
+                  className={`bg-amber-400 text-[#0B0F17] font-black rounded-md px-4 py-2.5 text-sm ${btnAnim}`}
                 >
                   + Takım Kur
                 </button>
               </form>
             )}
             {user && myTeam && (
-              <div className="bg-amber-50 border border-amber-200 rounded-md p-3 text-sm text-amber-900 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4" />
+              <div className="bg-amber-500/15 border border-amber-400/30 rounded-md p-3 text-sm text-amber-200 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
                 Tek takım kuralı aktif: <b>{myTeam.name}</b> kadrosundasınız.
               </div>
             )}
@@ -2636,17 +2651,17 @@ export default function App() {
               {teams.map((t) => (
                 <div
                   key={t.id}
-                  className="bg-white border border-black/10 rounded-lg p-5 flex flex-col justify-between gap-4"
+                  className="bg-[#121A29] border border-white/10 rounded-lg p-5 flex flex-col justify-between gap-4"
                 >
                   <div className="flex items-center gap-3">
                     <img
                       src={t.logoUrl || makeAvatar(t.name)}
                       alt={t.name}
-                      className="w-14 h-14 rounded-md object-cover border border-black/10"
+                      className="w-14 h-14 rounded-md object-contain bg-white/5 p-1 border border-white/10"
                     />
                     <div>
-                      <h3 className="font-bold text-lg">{t.name}</h3>
-                      <div className="text-xs text-gray-500">
+                      <h3 className="font-bold text-lg text-white">{t.name}</h3>
+                      <div className="text-xs text-slate-400">
                         Kaptan: {t.captainTag || "Kaptan"} • {(t.members || []).length} Oyuncu
                       </div>
                     </div>
@@ -2655,7 +2670,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setInspectedTeamId(t.id)}
-                      className={`flex-1 bg-black/5 hover:bg-black/10 font-semibold py-2 rounded-md text-sm flex items-center justify-center gap-1.5 ${btnAnim}`}
+                      className={`flex-1 bg-white/10 hover:bg-white/15 text-white font-semibold py-2 rounded-md text-sm flex items-center justify-center gap-1.5 ${btnAnim}`}
                     >
                       <Eye className="w-4 h-4" /> İncele
                     </button>
@@ -2663,7 +2678,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => joinTeam(t)}
-                        className={`bg-[#E85A2A] text-white font-bold px-3 py-2 rounded-md text-sm ${btnAnim}`}
+                        className={`bg-amber-400 text-[#0B0F17] font-black px-3 py-2 rounded-md text-sm ${btnAnim}`}
                       >
                         Katıl
                       </button>
@@ -2678,23 +2693,23 @@ export default function App() {
         {/* MY TEAM */}
         {activeTab === "myteam" && user && myTeam && (
           <div className="space-y-6">
-            <div className="bg-white border border-black/10 rounded-lg p-6 flex flex-wrap items-center justify-between gap-4">
+            <div className="bg-[#121A29] border border-white/10 rounded-lg p-6 flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-4">
                 <img
                   src={myTeam.logoUrl || makeAvatar(myTeam.name)}
                   alt=""
-                  className="w-20 h-20 rounded-md object-cover border border-black/15"
+                  className="w-20 h-20 rounded-md object-contain bg-white/5 p-1.5 border border-white/15"
                 />
                 <div>
-                  <h1 className="text-2xl font-black">{myTeam.name}</h1>
-                  <p className="text-gray-600 text-sm">{myTeam.bio}</p>
+                  <h1 className="text-2xl font-black text-white">{myTeam.name}</h1>
+                  <p className="text-slate-300 text-sm">{myTeam.bio}</p>
                 </div>
               </div>
               <div className="flex gap-2">
                 {isCaptain ? (
                   <>
                     <label
-                      className={`bg-[#E85A2A] text-white px-4 py-2 rounded-md text-sm font-bold flex items-center gap-1.5 ${btnAnim}`}
+                      className={`bg-amber-400 text-[#0B0F17] px-4 py-2 rounded-md text-sm font-black flex items-center gap-1.5 ${btnAnim}`}
                     >
                       <Upload className="w-4 h-4" /> Logo Yükle
                       <input
@@ -2707,7 +2722,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => deleteTeam(myTeam)}
-                      className={`bg-red-50 text-red-700 border border-red-200 px-4 py-2 rounded-md text-sm font-semibold ${btnAnim}`}
+                      className={`bg-red-500/20 text-red-300 border border-red-400/30 px-4 py-2 rounded-md text-sm font-semibold ${btnAnim}`}
                     >
                       Takımı Dağıt
                     </button>
@@ -2716,21 +2731,21 @@ export default function App() {
                   <button
                     type="button"
                     onClick={leaveTeam}
-                    className={`bg-red-50 text-red-700 border border-red-200 px-4 py-2 rounded-md text-sm font-semibold ${btnAnim}`}
+                    className={`bg-red-500/20 text-red-300 border border-red-400/30 px-4 py-2 rounded-md text-sm font-semibold ${btnAnim}`}
                   >
                     Takımdan Ayrıl
                   </button>
                 )}
               </div>
             </div>
-            <div className="bg-white border border-black/10 rounded-lg p-5 space-y-2">
+            <div className="bg-[#121A29] border border-white/10 rounded-lg p-5 space-y-2">
               {(myTeam.members || []).map((mid) => {
                 const m = users.find((u) => u.id === mid);
                 const tag = m?.gamerTag || fallbackTagFromUid(mid);
                 return (
                   <div
                     key={mid}
-                    className="flex items-center justify-between bg-[#F7F6F3] p-3 rounded-md"
+                    className="flex items-center justify-between bg-[#0B0F17] border border-white/10 p-3 rounded-md"
                   >
                     <button
                       type="button"
@@ -2743,13 +2758,13 @@ export default function App() {
                         className="w-10 h-10 rounded-full object-cover"
                       />
                       <div>
-                        <div className="font-semibold flex items-center gap-1.5">
+                        <div className="font-semibold text-white flex items-center gap-1.5">
                           {tag}
                           {mid === myTeam.captainId && (
-                            <Crown className="w-4 h-4 text-[#E85A2A]" />
+                            <Crown className="w-4 h-4 text-amber-400" />
                           )}
                         </div>
-                        <div className="text-xs text-gray-500">
+                        <div className="text-xs text-slate-400">
                           {m?.platform || "PS5"} • {m?.role || "Squad Oyuncusu"}
                         </div>
                       </div>
@@ -2758,7 +2773,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => kickMember(mid)}
-                        className={`text-xs bg-red-50 text-red-700 border border-red-200 px-3 py-1.5 rounded-md flex items-center gap-1 ${btnAnim}`}
+                        className={`text-xs bg-red-500/20 text-red-300 border border-red-400/30 px-3 py-1.5 rounded-md flex items-center gap-1 ${btnAnim}`}
                       >
                         <UserMinus className="w-3.5 h-3.5" /> At
                       </button>
@@ -2773,16 +2788,16 @@ export default function App() {
         {/* MARKET */}
         {activeTab === "market" && (
           <div className="space-y-6">
-            <h1 className="text-2xl font-black flex items-center gap-2">
-              <Megaphone className="text-[#E85A2A]" /> Oyuncu Ara / Takım Ara
+            <h1 className="text-2xl font-black text-white flex items-center gap-2">
+              <Megaphone className="text-amber-400" /> Oyuncu Ara / Takım Ara
             </h1>
             {user && (
               <form
                 onSubmit={createPost}
-                className="bg-white border border-black/10 rounded-lg p-5 grid md:grid-cols-4 gap-3"
+                className="bg-[#121A29] border border-white/10 rounded-lg p-5 grid md:grid-cols-4 gap-3"
               >
                 <select
-                  className="bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                  className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                   value={postType}
                   onChange={(e) => setPostType(e.target.value)}
                 >
@@ -2790,20 +2805,20 @@ export default function App() {
                   <option value="lfp">Oyuncu Arıyoruz</option>
                 </select>
                 <input
-                  className="bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                  className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                   placeholder="Başlık"
                   value={postTitle}
                   onChange={(e) => setPostTitle(e.target.value)}
                   required
                 />
                 <input
-                  className="bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                  className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                   placeholder="Detay"
                   value={postDesc}
                   onChange={(e) => setPostDesc(e.target.value)}
                 />
                 <button
-                  className={`bg-[#E85A2A] text-white font-bold rounded-md px-4 py-2 text-sm ${btnAnim}`}
+                  className={`bg-amber-400 text-[#0B0F17] font-black rounded-md px-4 py-2 text-sm ${btnAnim}`}
                 >
                   İlan Yayınla
                 </button>
@@ -2816,16 +2831,16 @@ export default function App() {
                 return (
                   <div
                     key={p.id}
-                    className="bg-white border border-black/10 rounded-lg p-4 space-y-2.5"
+                    className="bg-[#121A29] border border-white/10 rounded-lg p-4 space-y-2.5"
                   >
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-bold px-2 py-0.5 rounded-sm bg-[#E85A2A]/10 text-[#E85A2A]">
+                      <span className="font-bold px-2 py-0.5 rounded-sm bg-amber-400/15 text-amber-300">
                         {p.type === "lft" ? "TAKIM ARIYOR" : "OYUNCU ARIYOR"}
                       </span>
                       <button
                         type="button"
                         onClick={() => setInspectedUserId(p.authorId)}
-                        className={`flex items-center gap-2 font-semibold hover:text-[#E85A2A] ${btnAnim}`}
+                        className={`flex items-center gap-2 font-semibold text-slate-200 hover:text-amber-300 ${btnAnim}`}
                       >
                         <img
                           src={author?.avatarUrl || makeAvatar(authorTag)}
@@ -2835,13 +2850,13 @@ export default function App() {
                         {authorTag}
                       </button>
                     </div>
-                    <h3 className="font-bold">{p.title}</h3>
-                    <p className="text-sm text-gray-600">{p.desc}</p>
+                    <h3 className="font-bold text-white">{p.title}</h3>
+                    <p className="text-sm text-slate-300">{p.desc}</p>
                     {user && p.authorId !== user.uid && (
                       <button
                         type="button"
                         onClick={() => openDmWith(p.authorId)}
-                        className={`text-xs bg-black/5 hover:bg-[#E85A2A] hover:text-white font-semibold px-3 py-1.5 rounded-md inline-flex items-center gap-1.5 ${btnAnim}`}
+                        className={`text-xs bg-white/10 hover:bg-amber-400 hover:text-[#0B0F17] text-white font-semibold px-3 py-1.5 rounded-md inline-flex items-center gap-1.5 ${btnAnim}`}
                       >
                         <Send className="w-3.5 h-3.5" /> Profil & DM
                       </button>
@@ -2856,8 +2871,8 @@ export default function App() {
         {/* TOURNAMENTS */}
         {activeTab === "tournaments" && (
           <div className="space-y-4">
-            <h1 className="text-2xl font-black flex items-center gap-2">
-              <Trophy className="text-[#E85A2A]" /> Turnuvalar
+            <h1 className="text-2xl font-black text-white flex items-center gap-2">
+              <Trophy className="text-amber-400" /> Turnuvalar
             </h1>
             <div className="grid md:grid-cols-2 gap-4">
               {tournaments.map((t) => {
@@ -2876,7 +2891,7 @@ export default function App() {
                   <div
                     key={t.id}
                     onClick={() => setInspectedTournamentId(t.id)}
-                    className={`bg-white border border-black/10 hover:border-[#E85A2A] rounded-lg overflow-hidden ${btnAnim}`}
+                    className={`bg-[#121A29] border border-white/10 hover:border-amber-400/60 rounded-lg overflow-hidden ${btnAnim}`}
                   >
                     {t.imageUrl && (
                       <img
@@ -2887,7 +2902,7 @@ export default function App() {
                     )}
                     <div className="p-5 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <h2 className="text-xl font-bold">{t.title}</h2>
+                        <h2 className="text-xl font-bold text-white">{t.title}</h2>
                         {statusMeta && (
                           <span
                             className={`text-xs font-bold px-2.5 py-0.5 rounded-sm border ${statusMeta.cls}`}
@@ -2896,16 +2911,16 @@ export default function App() {
                           </span>
                         )}
                       </div>
-                      <div className="text-sm text-gray-600">
+                      <div className="text-sm text-slate-300">
                         Tarih: {t.date || "-"} • Ödül: {t.prize || "-"} • {tourCount} Takım
                       </div>
                       {(myReg?.status === "approved" || isAdmin) && (
-                        <div className="bg-emerald-50 border border-emerald-200 rounded-md p-3 text-xs text-emerald-900">
+                        <div className="bg-emerald-500/15 border border-emerald-400/30 rounded-md p-3 text-xs text-emerald-200">
                           <b>Lobi Bilgileri:</b> {t.lobbyInfo || "Henüz girilmedi."}
                         </div>
                       )}
                       <div className="flex items-center justify-between pt-1">
-                        <span className="text-xs font-bold text-[#E85A2A]">
+                        <span className="text-xs font-bold text-amber-400">
                           Detay, Puan & Kadrolar →
                         </span>
                         {!myReg && isCaptain && (
@@ -2915,7 +2930,7 @@ export default function App() {
                               e.stopPropagation();
                               registerForTournament(t);
                             }}
-                            className={`bg-[#E85A2A] text-white font-bold px-3.5 py-1.5 rounded-md text-xs ${btnAnim}`}
+                            className={`bg-amber-400 text-[#0B0F17] font-black px-3.5 py-1.5 rounded-md text-xs ${btnAnim}`}
                           >
                             Kaydet ({myTeam.name})
                           </button>
@@ -2933,8 +2948,8 @@ export default function App() {
         {activeTab === "chat" && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h1 className="text-2xl font-black flex items-center gap-2">
-                <MessageSquare className="text-[#E85A2A]" /> Sohbet Kanalları
+              <h1 className="text-2xl font-black text-white flex items-center gap-2">
+                <MessageSquare className="text-amber-400" /> Sohbet Kanalları
               </h1>
               <div className="flex gap-2">
                 {[
@@ -2948,8 +2963,8 @@ export default function App() {
                     onClick={() => setChatChannel(ch.id)}
                     className={`px-4 py-2 rounded-md text-sm font-bold ${btnAnim} ${
                       chatChannel === ch.id
-                        ? "bg-[#111315] text-white"
-                        : "bg-white text-gray-700 border border-black/10"
+                        ? "bg-amber-400 text-[#0B0F17]"
+                        : "bg-[#121A29] text-slate-300 border border-white/10"
                     }`}
                   >
                     {ch.label}
@@ -2959,16 +2974,16 @@ export default function App() {
             </div>
 
             {chatChannel === "global" && homeConfig.pinnedNotice && (
-              <div className="bg-amber-50 border border-amber-200 text-amber-950 rounded-lg px-4 py-2.5 text-xs font-semibold flex items-center gap-2">
-                <Pin className="w-4 h-4 text-[#E85A2A] shrink-0" />
+              <div className="bg-amber-400/15 border border-amber-400/30 text-amber-200 rounded-lg px-4 py-2.5 text-xs font-semibold flex items-center gap-2">
+                <Pin className="w-4 h-4 text-amber-400 shrink-0" />
                 <span>{homeConfig.pinnedNotice}</span>
               </div>
             )}
 
             <div className="grid md:grid-cols-4 gap-4">
               {chatChannel === "dm" && (
-                <div className="bg-white border border-black/10 rounded-lg p-3 space-y-1.5">
-                  <div className="text-xs font-bold text-gray-500 px-2 py-1">
+                <div className="bg-[#121A29] border border-white/10 rounded-lg p-3 space-y-1.5">
+                  <div className="text-xs font-bold text-slate-400 px-2 py-1">
                     Arkadaşlar & Kişiler
                   </div>
                   {users
@@ -2989,8 +3004,8 @@ export default function App() {
                           onClick={() => setDmPeerId(u.id)}
                           className={`w-full flex items-center justify-between gap-2 p-2 rounded-md text-left text-sm ${btnAnim} ${
                             dmPeerId === u.id
-                              ? "bg-[#E85A2A]/10 text-[#E85A2A] font-bold"
-                              : "hover:bg-black/5"
+                              ? "bg-amber-400/15 text-amber-300 font-bold"
+                              : "text-slate-200 hover:bg-white/10"
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
@@ -3002,7 +3017,7 @@ export default function App() {
                             <span className="truncate">{tag}</span>
                           </div>
                           {isFriend && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded-sm bg-emerald-50 text-emerald-700 shrink-0">
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-sm bg-emerald-500/15 text-emerald-300 shrink-0">
                               Arkadaş
                             </span>
                           )}
@@ -3015,9 +3030,9 @@ export default function App() {
               <div
                 className={`${
                   chatChannel === "dm" ? "md:col-span-3" : "md:col-span-4"
-                } bg-white border border-black/10 rounded-lg flex flex-col h-[500px]`}
+                } bg-[#121A29] border border-white/10 rounded-lg flex flex-col h-[500px]`}
               >
-                <div className="px-4 py-3 border-b border-black/10 text-sm font-bold text-[#111315]">
+                <div className="px-4 py-3 border-b border-white/10 text-sm font-bold text-white">
                   {chatChannel === "global" && "Global Kanal (Herkese Açık)"}
                   {chatChannel === "team" &&
                     (myTeam ? `Takım Kanalı — ${myTeam.name}` : "Bir takıma üye değilsiniz")}
@@ -3030,7 +3045,7 @@ export default function App() {
                       : "Sol listeden bir oyuncu seçin")}
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#F7F6F3]/60">
+                <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#0B0F17]/70">
                   {(chatChannel === "global"
                     ? globalMessages
                     : chatChannel === "team"
@@ -3062,15 +3077,15 @@ export default function App() {
                             <img
                               src={senderAvatar}
                               alt={senderName}
-                              className="w-9 h-9 rounded-full object-cover border border-black/15"
+                              className="w-9 h-9 rounded-full object-cover border border-white/15"
                             />
                           </button>
                         )}
                         <div
                           className={`max-w-md px-3.5 py-2.5 rounded-md text-sm ${
                             isMine
-                              ? "bg-[#E85A2A] text-white"
-                              : "bg-white text-[#111315] border border-black/10"
+                              ? "bg-amber-400 text-[#0B0F17] font-medium"
+                              : "bg-[#121A29] text-slate-100 border border-white/10"
                           }`}
                         >
                           <div className="flex items-center gap-2 mb-1">
@@ -3078,13 +3093,13 @@ export default function App() {
                               type="button"
                               onClick={() => setInspectedUserId(m.senderId)}
                               className={`text-[11px] font-black ${
-                                isMine ? "text-white underline" : "text-[#E85A2A]"
+                                isMine ? "text-[#0B0F17] underline" : "text-amber-400"
                               }`}
                             >
                               {senderName}
                             </button>
                             {isMine && (
-                              <span className="text-[10px] bg-black/20 px-1.5 py-0.5 rounded-sm font-bold">
+                              <span className="text-[10px] bg-black/15 px-1.5 py-0.5 rounded-sm font-bold">
                                 Sen
                               </span>
                             )}
@@ -3098,10 +3113,10 @@ export default function App() {
 
                 <form
                   onSubmit={sendChatMessage}
-                  className="p-3 border-t border-black/10 flex gap-2 bg-white"
+                  className="p-3 border-t border-white/10 flex gap-2 bg-[#121A29]"
                 >
                   <input
-                    className="flex-1 bg-[#F7F6F3] border border-black/15 rounded-md px-3.5 py-2 text-sm"
+                    className="flex-1 bg-[#0B0F17] border border-white/15 text-white rounded-md px-3.5 py-2 text-sm"
                     placeholder={
                       user ? "Mesaj yaz..." : "Mesaj göndermek için giriş yapın"
                     }
@@ -3111,7 +3126,7 @@ export default function App() {
                   />
                   <button
                     disabled={!user}
-                    className={`bg-[#E85A2A] text-white font-bold px-4 py-2 rounded-md text-sm flex items-center gap-1.5 disabled:opacity-40 ${btnAnim}`}
+                    className={`bg-amber-400 text-[#0B0F17] font-black px-4 py-2 rounded-md text-sm flex items-center gap-1.5 disabled:opacity-40 ${btnAnim}`}
                   >
                     <Send className="w-4 h-4" /> Gönder
                   </button>
@@ -3124,18 +3139,18 @@ export default function App() {
         {/* RULES */}
         {activeTab === "rules" && (
           <div className="space-y-4">
-            <h1 className="text-2xl font-black flex items-center gap-2">
-              <BookOpen className="text-[#E85A2A]" /> Topluluk Kuralları
+            <h1 className="text-2xl font-black text-white flex items-center gap-2">
+              <BookOpen className="text-amber-400" /> Topluluk Kuralları
             </h1>
             {rules.map((r, i) => (
               <div
                 key={r.id}
-                className="bg-white border border-black/10 rounded-lg p-5"
+                className="bg-[#121A29] border border-white/10 rounded-lg p-5"
               >
-                <h3 className="font-bold text-[#E85A2A] mb-1">
+                <h3 className="font-bold text-amber-400 mb-1">
                   {i + 1}. {r.title}
                 </h3>
-                <p className="text-sm text-gray-700 whitespace-pre-wrap">{r.body}</p>
+                <p className="text-sm text-slate-300 whitespace-pre-wrap">{r.body}</p>
               </div>
             ))}
           </div>
@@ -3145,18 +3160,18 @@ export default function App() {
         {activeTab === "profile" && user && (
           <div className="max-w-2xl mx-auto space-y-6">
             {myInvites.length > 0 && (
-              <div className="bg-white border border-[#E85A2A]/40 rounded-lg p-4 space-y-2.5">
-                <h3 className="text-sm font-black text-[#E85A2A] flex items-center gap-1.5">
+              <div className="bg-[#121A29] border border-amber-400/40 rounded-lg p-4 space-y-2.5">
+                <h3 className="text-sm font-black text-amber-400 flex items-center gap-1.5">
                   <Mail className="w-4 h-4" /> Kadro Davetleri ({myInvites.length})
                 </h3>
                 {myInvites.map((inv) => (
                   <div
                     key={inv.id}
-                    className="flex flex-wrap items-center justify-between gap-2 bg-[#F7F6F3] p-3 rounded-md text-sm"
+                    className="flex flex-wrap items-center justify-between gap-2 bg-[#0B0F17] border border-white/10 p-3 rounded-md text-sm"
                   >
-                    <div>
+                    <div className="text-white">
                       <b>{inv.teamName}</b> seni kadroya davet etti{" "}
-                      <span className="text-xs text-gray-500">({inv.fromTag})</span>
+                      <span className="text-xs text-slate-400">({inv.fromTag})</span>
                     </div>
                     <div className="flex gap-2">
                       <button
@@ -3169,7 +3184,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => respondInvite(inv, false)}
-                        className={`bg-red-50 text-red-700 border border-red-200 px-3 py-1 rounded-sm text-xs font-semibold ${btnAnim}`}
+                        className={`bg-red-500/20 text-red-300 border border-red-400/30 px-3 py-1 rounded-sm text-xs font-semibold ${btnAnim}`}
                       >
                         Reddet
                       </button>
@@ -3179,8 +3194,8 @@ export default function App() {
               </div>
             )}
 
-            <div className="bg-white border border-black/10 rounded-lg overflow-hidden">
-              <div className="h-32 bg-[#111315] relative">
+            <div className="bg-[#121A29] border border-white/10 rounded-lg overflow-hidden">
+              <div className="h-32 bg-[#0B0F17] relative">
                 {profileBannerData && (
                   <img
                     src={profileBannerData}
@@ -3196,28 +3211,28 @@ export default function App() {
                     makeAvatar(profileTag || fallbackTagFromUid(user.uid))
                   }
                   alt=""
-                  className="w-24 h-24 rounded-full object-cover border-4 border-white bg-white shadow"
+                  className="w-24 h-24 rounded-full object-cover border-4 border-[#121A29] bg-[#0B0F17] shadow"
                 />
                 <div className="pt-10 space-y-1">
-                  <h2 className="text-2xl font-black">
+                  <h2 className="text-2xl font-black text-white">
                     {profileTag || fallbackTagFromUid(user.uid)}
                   </h2>
-                  <div className="text-sm text-gray-500 flex flex-wrap items-center gap-1.5">
-                    <Gamepad2 className="w-4 h-4 text-[#E85A2A]" />
+                  <div className="text-sm text-slate-400 flex flex-wrap items-center gap-1.5">
+                    <Gamepad2 className="w-4 h-4 text-amber-400" />
                     {profilePlatform} • {profileRole} • {profilePerspective} •{" "}
                     {profilePlaystyle}
                   </div>
-                  <p className="text-xs text-gray-700">{profileBio}</p>
+                  <p className="text-xs text-slate-300">{profileBio}</p>
                   <div className="flex flex-wrap gap-2 pt-1">
                     {myTeam && (
-                      <span className="inline-flex items-center bg-[#F7F6F3] border border-black/10 rounded-sm px-2.5 py-0.5 text-xs font-semibold">
+                      <span className="inline-flex items-center bg-white/10 border border-white/10 rounded-sm px-2.5 py-0.5 text-xs font-semibold text-white">
                         {myTeam.name}
                       </span>
                     )}
-                    <span className="inline-flex items-center bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-sm px-2.5 py-0.5 text-xs font-semibold">
+                    <span className="inline-flex items-center bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 rounded-sm px-2.5 py-0.5 text-xs font-semibold">
                       {myFriends.length} Arkadaş
                     </span>
-                    <span className="inline-flex items-center bg-[#F7F6F3] border border-black/10 rounded-sm px-2.5 py-0.5 text-xs font-semibold">
+                    <span className="inline-flex items-center bg-white/10 border border-white/10 rounded-sm px-2.5 py-0.5 text-xs font-semibold text-slate-200">
                       Aktif: {profileActiveHours}
                     </span>
                   </div>
@@ -3227,10 +3242,10 @@ export default function App() {
 
             <form
               onSubmit={saveProfile}
-              className="bg-white border border-black/10 rounded-lg p-6 space-y-3"
+              className="bg-[#121A29] border border-white/10 rounded-lg p-6 space-y-3"
             >
               <input
-                className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                 value={profileTag}
                 onChange={(e) => {
                   setProfileDirty(true);
@@ -3240,7 +3255,7 @@ export default function App() {
               />
               <div className="grid sm:grid-cols-3 gap-2">
                 <select
-                  className="bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                  className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                   value={profilePerspective}
                   onChange={(e) => {
                     setProfileDirty(true);
@@ -3251,7 +3266,7 @@ export default function App() {
                   <option value="FPP">FPP</option>
                 </select>
                 <select
-                  className="bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                  className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                   value={profilePlaystyle}
                   onChange={(e) => {
                     setProfileDirty(true);
@@ -3263,7 +3278,7 @@ export default function App() {
                   <option value="Hibrit / Esnek">Hibrit / Esnek</option>
                 </select>
                 <input
-                  className="bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                  className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                   placeholder="Aktif Saat (21:00-01:00)"
                   value={profileActiveHours}
                   onChange={(e) => {
@@ -3275,9 +3290,9 @@ export default function App() {
 
               <div className="grid sm:grid-cols-2 gap-2">
                 <label
-                  className={`flex items-center justify-center gap-2 bg-[#F7F6F3] border border-dashed border-black/25 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
+                  className={`flex items-center justify-center gap-2 bg-[#0B0F17] border border-dashed border-white/25 text-slate-200 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
                 >
-                  <Upload className="w-4 h-4 text-[#E85A2A]" />
+                  <Upload className="w-4 h-4 text-amber-400" />
                   <span>Profil Fotoğrafı</span>
                   <input
                     type="file"
@@ -3290,9 +3305,9 @@ export default function App() {
                   />
                 </label>
                 <label
-                  className={`flex items-center justify-center gap-2 bg-[#F7F6F3] border border-dashed border-black/25 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
+                  className={`flex items-center justify-center gap-2 bg-[#0B0F17] border border-dashed border-white/25 text-slate-200 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
                 >
-                  <Upload className="w-4 h-4 text-[#E85A2A]" />
+                  <Upload className="w-4 h-4 text-amber-400" />
                   <span>Kapak / Banner Görseli</span>
                   <input
                     type="file"
@@ -3307,8 +3322,8 @@ export default function App() {
               </div>
 
               {myAwardsNormalized.length > 0 && (
-                <div className="bg-[#F7F6F3] border border-black/10 rounded-md p-3 space-y-2">
-                  <div className="text-xs font-bold text-gray-600">
+                <div className="bg-[#0B0F17] border border-white/10 rounded-md p-3 space-y-2">
+                  <div className="text-xs font-bold text-slate-400">
                     Öne Çıkan Rozetler (Max 3)
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -3321,8 +3336,8 @@ export default function App() {
                           onClick={() => toggleFeaturedAward(a.id)}
                           className={`px-2.5 py-1 rounded-sm text-xs font-bold border ${btnAnim} ${
                             active
-                              ? "bg-amber-100 text-amber-900 border-amber-300"
-                              : "bg-white text-gray-700 border-black/10"
+                              ? "bg-amber-400/20 text-amber-200 border-amber-400/40"
+                              : "bg-[#121A29] text-slate-300 border-white/10"
                           }`}
                         >
                           {active ? "★ " : ""}
@@ -3334,7 +3349,7 @@ export default function App() {
                 </div>
               )}
 
-              <label className="flex items-center gap-2 text-xs font-semibold text-gray-700 bg-[#F7F6F3] px-3 py-2.5 rounded-md border border-black/10 cursor-pointer">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-200 bg-[#0B0F17] px-3 py-2.5 rounded-md border border-white/10 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={profileSnowEnabled}
@@ -3343,12 +3358,12 @@ export default function App() {
                     setProfileSnowEnabled(e.target.checked);
                   }}
                 />
-                <Snowflake className="w-4 h-4 text-sky-500" />
+                <Snowflake className="w-4 h-4 text-sky-300" />
                 Kış / Kar Yağışı Efektini Göster
               </label>
 
               <textarea
-                className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                 rows="3"
                 value={profileBio}
                 onChange={(e) => {
@@ -3357,7 +3372,7 @@ export default function App() {
                 }}
               />
               <button
-                className={`bg-[#E85A2A] text-white font-bold px-5 py-2.5 rounded-md text-sm ${btnAnim}`}
+                className={`bg-amber-400 text-[#0B0F17] font-black px-5 py-2.5 rounded-md text-sm ${btnAnim}`}
               >
                 Kaydet
               </button>
@@ -3368,7 +3383,7 @@ export default function App() {
         {/* ADMIN */}
         {activeTab === "admin" && isAdmin && (
           <div className="space-y-6">
-            <h1 className="text-2xl font-black text-red-700 flex items-center gap-2">
+            <h1 className="text-2xl font-black text-red-400 flex items-center gap-2">
               <Lock /> Admin Yönetim Paneli
             </h1>
             <div className="flex flex-wrap gap-2">
@@ -3388,7 +3403,7 @@ export default function App() {
                   className={`px-3.5 py-2 rounded-md text-sm font-semibold ${btnAnim} ${
                     adminSubTab === s.id
                       ? "bg-red-600 text-white"
-                      : "bg-white text-gray-700 border border-black/10"
+                      : "bg-[#121A29] text-slate-300 border border-white/10"
                   }`}
                 >
                   {s.label}
@@ -3400,14 +3415,14 @@ export default function App() {
               <div className="grid md:grid-cols-2 gap-5">
                 <form
                   onSubmit={saveHomeConfig}
-                  className="bg-white border border-black/10 p-5 rounded-lg space-y-3"
+                  className="bg-[#121A29] border border-white/10 p-5 rounded-lg space-y-3"
                 >
-                  <h2 className="font-bold text-[#E85A2A] flex items-center gap-2">
+                  <h2 className="font-bold text-amber-400 flex items-center gap-2">
                     <Home className="w-4 h-4" /> Sol Üst Marka, Logo & Kış Teması
                   </h2>
                   <div className="grid grid-cols-3 gap-2">
                     <input
-                      className="bg-[#F7F6F3] border border-black/15 rounded-md px-2.5 py-2 text-xs"
+                      className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-2.5 py-2 text-xs"
                       placeholder="Marka (PUBG)"
                       value={homeForm.brandTitle}
                       onChange={(e) =>
@@ -3415,7 +3430,7 @@ export default function App() {
                       }
                     />
                     <input
-                      className="bg-[#F7F6F3] border border-black/15 rounded-md px-2.5 py-2 text-xs"
+                      className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-2.5 py-2 text-xs"
                       placeholder="Vurgu (KONSOL)"
                       value={homeForm.brandAccent}
                       onChange={(e) =>
@@ -3423,7 +3438,7 @@ export default function App() {
                       }
                     />
                     <input
-                      className="bg-[#F7F6F3] border border-black/15 rounded-md px-2.5 py-2 text-xs"
+                      className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-2.5 py-2 text-xs"
                       placeholder="Kısa Kod (PK)"
                       value={homeForm.brandBadge}
                       onChange={(e) =>
@@ -3433,11 +3448,11 @@ export default function App() {
                   </div>
                   <div className="flex gap-2">
                     <label
-                      className={`flex-1 flex items-center justify-center gap-2 bg-[#F7F6F3] border border-dashed border-black/25 rounded-md px-3 py-2 text-xs ${btnAnim}`}
+                      className={`flex-1 flex items-center justify-center gap-2 bg-[#0B0F17] border border-dashed border-white/25 text-slate-200 rounded-md px-3 py-2 text-xs ${btnAnim}`}
                     >
-                      <Upload className="w-4 h-4 text-[#E85A2A]" />
+                      <Upload className="w-4 h-4 text-amber-400" />
                       <span>
-                        {homeForm.brandLogoUrl ? "Üst Logo Seçildi" : "Sol Üst Logo Yükle"}
+                        {homeForm.brandLogoUrl ? "Üst Logo Seçildi" : "Sol Üst Logo (PNG/SVG)"}
                       </span>
                       <input
                         type="file"
@@ -3458,13 +3473,13 @@ export default function App() {
                         onClick={() =>
                           setHomeForm((prev) => ({ ...prev, brandLogoUrl: "" }))
                         }
-                        className={`bg-red-50 text-red-700 border border-red-200 px-3 rounded-md text-xs font-semibold ${btnAnim}`}
+                        className={`bg-red-500/20 text-red-300 border border-red-400/30 px-3 rounded-md text-xs font-semibold ${btnAnim}`}
                       >
                         Logoyu Sil
                       </button>
                     )}
                   </div>
-                  <label className="flex items-center gap-2 text-xs font-bold text-sky-900 bg-sky-50 border border-sky-200 px-3 py-2.5 rounded-md cursor-pointer">
+                  <label className="flex items-center gap-2 text-xs font-bold text-sky-200 bg-sky-500/15 border border-sky-400/30 px-3 py-2.5 rounded-md cursor-pointer">
                     <input
                       type="checkbox"
                       checked={!!homeForm.winterTheme}
@@ -3472,11 +3487,11 @@ export default function App() {
                         setHomeForm({ ...homeForm, winterTheme: e.target.checked })
                       }
                     />
-                    <Snowflake className="w-4 h-4 text-sky-500" />
+                    <Snowflake className="w-4 h-4 text-sky-300" />
                     Yeni Yıl / Kar Yağışı Temasını Aktif Et
                   </label>
                   <input
-                    className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     placeholder="Global Sohbet Sabit Duyurusu"
                     value={homeForm.pinnedNotice || ""}
                     onChange={(e) =>
@@ -3484,19 +3499,19 @@ export default function App() {
                     }
                   />
                   <input
-                    className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     placeholder="Üst Mini Etiket"
                     value={homeForm.badge}
                     onChange={(e) => setHomeForm({ ...homeForm, badge: e.target.value })}
                   />
                   <input
-                    className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     placeholder="Ana Başlık"
                     value={homeForm.title}
                     onChange={(e) => setHomeForm({ ...homeForm, title: e.target.value })}
                   />
                   <textarea
-                    className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     rows="2"
                     placeholder="Açıklama Metni"
                     value={homeForm.subtitle}
@@ -3506,7 +3521,7 @@ export default function App() {
                   />
                   <div className="grid grid-cols-3 gap-2">
                     <input
-                      className="bg-[#F7F6F3] border border-black/15 rounded-md px-2.5 py-2 text-xs"
+                      className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-2.5 py-2 text-xs"
                       placeholder="Slayt Mini Başlığı"
                       value={homeForm.slidesEyebrow}
                       onChange={(e) =>
@@ -3514,7 +3529,7 @@ export default function App() {
                       }
                     />
                     <input
-                      className="bg-[#F7F6F3] border border-black/15 rounded-md px-2.5 py-2 text-xs"
+                      className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-2.5 py-2 text-xs"
                       placeholder="Özet Mini Başlığı"
                       value={homeForm.statsEyebrow}
                       onChange={(e) =>
@@ -3522,7 +3537,7 @@ export default function App() {
                       }
                     />
                     <input
-                      className="bg-[#F7F6F3] border border-black/15 rounded-md px-2.5 py-2 text-xs"
+                      className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-2.5 py-2 text-xs"
                       placeholder="Duyuru Mini Başlığı"
                       value={homeForm.newsEyebrow}
                       onChange={(e) =>
@@ -3531,9 +3546,9 @@ export default function App() {
                     />
                   </div>
                   <label
-                    className={`flex items-center justify-center gap-2 bg-[#F7F6F3] border border-dashed border-black/25 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
+                    className={`flex items-center justify-center gap-2 bg-[#0B0F17] border border-dashed border-white/25 text-slate-200 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
                   >
-                    <Upload className="w-4 h-4 text-[#E85A2A]" />
+                    <Upload className="w-4 h-4 text-amber-400" />
                     <span>
                       {homeForm.heroImageUrl
                         ? "Arka Plan Görseli Seçildi"
@@ -3553,25 +3568,25 @@ export default function App() {
                     />
                   </label>
                   <button
-                    className={`bg-[#E85A2A] text-white font-bold px-5 py-2 rounded-md text-sm ${btnAnim}`}
+                    className={`bg-amber-400 text-[#0B0F17] font-black px-5 py-2 rounded-md text-sm ${btnAnim}`}
                   >
                     Kaydet
                   </button>
                 </form>
 
-                <div className="bg-white border border-black/10 p-5 rounded-lg space-y-4">
+                <div className="bg-[#121A29] border border-white/10 p-5 rounded-lg space-y-4">
                   <form onSubmit={addHomeSlide} className="space-y-3">
-                    <h2 className="font-bold text-[#E85A2A] flex items-center gap-2">
+                    <h2 className="font-bold text-amber-400 flex items-center gap-2">
                       <Images className="w-4 h-4" /> Linkli Slayt Ekle
                     </h2>
                     <input
-                      className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                      className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                       placeholder="Slayt Başlığı"
                       value={slideTitleInput}
                       onChange={(e) => setSlideTitleInput(e.target.value)}
                     />
                     <select
-                      className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                      className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                       value={slideTargetTab}
                       onChange={(e) => setSlideTargetTab(e.target.value)}
                     >
@@ -3582,9 +3597,9 @@ export default function App() {
                       ))}
                     </select>
                     <label
-                      className={`flex items-center justify-center gap-2 bg-[#F7F6F3] border border-dashed border-black/25 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
+                      className={`flex items-center justify-center gap-2 bg-[#0B0F17] border border-dashed border-white/25 text-slate-200 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
                     >
-                      <Upload className="w-4 h-4 text-[#E85A2A]" />
+                      <Upload className="w-4 h-4 text-amber-400" />
                       <span>
                         {slideImgData ? "Slayt Görseli Seçildi" : "Slayt Görseli Seç"}
                       </span>
@@ -3596,7 +3611,7 @@ export default function App() {
                       />
                     </label>
                     <button
-                      className={`bg-[#E85A2A] text-white font-bold px-5 py-2 rounded-md text-sm ${btnAnim}`}
+                      className={`bg-amber-400 text-[#0B0F17] font-black px-5 py-2 rounded-md text-sm ${btnAnim}`}
                     >
                       + Slayt Ekle
                     </button>
@@ -3606,7 +3621,7 @@ export default function App() {
                     {homeSlides.map((s) => (
                       <div
                         key={s.id}
-                        className="flex items-center justify-between bg-[#F7F6F3] p-2.5 rounded-md text-sm"
+                        className="flex items-center justify-between bg-[#0B0F17] border border-white/10 p-2.5 rounded-md text-sm"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <img
@@ -3615,8 +3630,8 @@ export default function App() {
                             className="w-14 h-9 rounded-sm object-cover shrink-0"
                           />
                           <div className="truncate">
-                            <div className="font-medium truncate">{s.title}</div>
-                            <div className="text-[11px] text-gray-500">
+                            <div className="font-medium text-white truncate">{s.title}</div>
+                            <div className="text-[11px] text-slate-400">
                               Hedef: {s.targetTab || "tournaments"}
                             </div>
                           </div>
@@ -3624,7 +3639,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => deleteDoc(doc(db, "homeSlides", s.id))}
-                          className={`text-red-600 p-1.5 ${btnAnim}`}
+                          className={`text-red-400 p-1.5 ${btnAnim}`}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -3639,44 +3654,44 @@ export default function App() {
               <div className="space-y-4">
                 <form
                   onSubmit={addTournament}
-                  className="bg-white border border-black/10 p-5 rounded-lg grid md:grid-cols-2 gap-3"
+                  className="bg-[#121A29] border border-white/10 p-5 rounded-lg grid md:grid-cols-2 gap-3"
                 >
                   <input
-                    className="bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     placeholder="Turnuva Adı"
                     value={tourTitle}
                     onChange={(e) => setTourTitle(e.target.value)}
                     required
                   />
                   <input
-                    className="bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     placeholder="Tarih"
                     value={tourDate}
                     onChange={(e) => setTourDate(e.target.value)}
                   />
                   <input
-                    className="bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     placeholder="Ödül"
                     value={tourPrize}
                     onChange={(e) => setTourPrize(e.target.value)}
                   />
                   <input
-                    className="bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     placeholder="Lobi Bilgisi"
                     value={tourLobby}
                     onChange={(e) => setTourLobby(e.target.value)}
                   />
                   <textarea
-                    className="md:col-span-2 bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="md:col-span-2 bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     rows="2"
                     placeholder="Turnuva Kuralları & Detayları"
                     value={tourRules}
                     onChange={(e) => setTourRules(e.target.value)}
                   />
                   <label
-                    className={`md:col-span-2 flex items-center justify-center gap-2 bg-[#F7F6F3] border border-dashed border-black/25 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
+                    className={`md:col-span-2 flex items-center justify-center gap-2 bg-[#0B0F17] border border-dashed border-white/25 text-slate-200 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
                   >
-                    <Upload className="w-4 h-4 text-[#E85A2A]" />
+                    <Upload className="w-4 h-4 text-amber-400" />
                     <span>
                       {tourImgData ? "Turnuva Görseli Seçildi" : "Turnuva Görseli Yükle"}
                     </span>
@@ -3688,7 +3703,7 @@ export default function App() {
                     />
                   </label>
                   <button
-                    className={`md:col-span-2 bg-[#E85A2A] text-white font-bold py-2 rounded-md text-sm ${btnAnim}`}
+                    className={`md:col-span-2 bg-amber-400 text-[#0B0F17] font-black py-2 rounded-md text-sm ${btnAnim}`}
                   >
                     + Turnuva Oluştur
                   </button>
@@ -3696,17 +3711,17 @@ export default function App() {
 
                 {tournaments.length > 0 && (
                   <div className="space-y-2">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
                       Mevcut Turnuvalar
                     </h3>
                     {tournaments.map((t) => (
                       <div
                         key={t.id}
-                        className="flex flex-wrap justify-between items-center gap-2 bg-white border border-black/10 p-3 rounded-md text-sm"
+                        className="flex flex-wrap justify-between items-center gap-2 bg-[#121A29] border border-white/10 p-3 rounded-md text-sm"
                       >
                         <div>
-                          <b>{t.title}</b>{" "}
-                          <span className="text-xs text-gray-500">
+                          <b className="text-white">{t.title}</b>{" "}
+                          <span className="text-xs text-slate-400">
                             ({t.date || "Tarihsiz"} • {t.prize || "Ödülsüz"})
                           </span>
                         </div>
@@ -3714,14 +3729,14 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setInspectedTournamentId(t.id)}
-                            className={`bg-black/5 px-3 py-1 rounded-sm text-xs font-semibold ${btnAnim}`}
+                            className={`bg-white/10 text-white px-3 py-1 rounded-sm text-xs font-semibold ${btnAnim}`}
                           >
                             Detay & Puan
                           </button>
                           <button
                             type="button"
                             onClick={() => deleteTournament(t.id)}
-                            className={`bg-red-50 text-red-700 border border-red-200 px-3 py-1 rounded-sm text-xs font-semibold flex items-center gap-1 ${btnAnim}`}
+                            className={`bg-red-500/20 text-red-300 border border-red-400/30 px-3 py-1 rounded-sm text-xs font-semibold flex items-center gap-1 ${btnAnim}`}
                           >
                             <Trash2 className="w-3.5 h-3.5" /> Sil
                           </button>
@@ -3736,9 +3751,9 @@ export default function App() {
                   return (
                     <div
                       key={r.id}
-                      className="flex flex-wrap justify-between items-center gap-2 bg-white border border-black/10 p-3 rounded-md text-sm"
+                      className="flex flex-wrap justify-between items-center gap-2 bg-[#121A29] border border-white/10 p-3 rounded-md text-sm"
                     >
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 text-white">
                         <b>{r.teamName}</b> → {r.tournamentTitle}
                         <span
                           className={`text-xs font-bold px-2 py-0.5 rounded-sm border ${meta.cls}`}
@@ -3750,14 +3765,14 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => setRegistrationStatus(r.id, "approved")}
-                          className={`bg-emerald-50 text-emerald-700 border border-emerald-200 px-3 py-1 rounded-sm flex items-center gap-1 ${btnAnim}`}
+                          className={`bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-3 py-1 rounded-sm flex items-center gap-1 ${btnAnim}`}
                         >
                           <CheckCircle className="w-3.5 h-3.5" /> Onayla
                         </button>
                         <button
                           type="button"
                           onClick={() => setRegistrationStatus(r.id, "rejected")}
-                          className={`bg-red-50 text-red-700 border border-red-200 px-3 py-1 rounded-sm flex items-center gap-1 ${btnAnim}`}
+                          className={`bg-red-500/20 text-red-300 border border-red-400/30 px-3 py-1 rounded-sm flex items-center gap-1 ${btnAnim}`}
                         >
                           <XCircle className="w-3.5 h-3.5" /> Reddet
                         </button>
@@ -3776,13 +3791,13 @@ export default function App() {
                   return (
                     <div
                       key={u.id}
-                      className="flex flex-wrap justify-between items-center gap-2 bg-white border border-black/10 p-3 rounded-md text-sm"
+                      className="flex flex-wrap justify-between items-center gap-2 bg-[#121A29] border border-white/10 p-3 rounded-md text-sm"
                     >
-                      <span>
+                      <span className="text-slate-200">
                         <b>{tag}</b> {u.email && `(${u.email})`}{" "}
                         {ut && `[${ut.name}]`}{" "}
                         {u.banned && (
-                          <span className="text-red-700 font-bold">BANLI</span>
+                          <span className="text-red-400 font-bold">BANLI</span>
                         )}
                       </span>
                       <div className="flex flex-wrap gap-2">
@@ -3791,7 +3806,7 @@ export default function App() {
                           onClick={() =>
                             updateDoc(doc(db, "users", u.id), { avatarUrl: "" })
                           }
-                          className={`bg-amber-50 text-amber-800 border border-amber-200 px-3 py-1 rounded-sm flex items-center gap-1 ${btnAnim}`}
+                          className={`bg-amber-500/20 text-amber-200 border border-amber-400/30 px-3 py-1 rounded-sm flex items-center gap-1 ${btnAnim}`}
                         >
                           <ImageOff className="w-3.5 h-3.5" /> Fotoğrafı Kaldır
                         </button>
@@ -3800,7 +3815,7 @@ export default function App() {
                           onClick={() =>
                             updateDoc(doc(db, "users", u.id), { banned: !u.banned })
                           }
-                          className={`bg-red-50 text-red-700 border border-red-200 px-3 py-1 rounded-sm flex items-center gap-1 ${btnAnim}`}
+                          className={`bg-red-500/20 text-red-300 border border-red-400/30 px-3 py-1 rounded-sm flex items-center gap-1 ${btnAnim}`}
                         >
                           <Ban className="w-3.5 h-3.5" />{" "}
                           {u.banned ? "Banı Kaldır" : "Banla"}
@@ -3825,19 +3840,19 @@ export default function App() {
               <div className="space-y-4">
                 <form
                   onSubmit={addNews}
-                  className="bg-white border border-black/10 p-5 rounded-lg space-y-3"
+                  className="bg-[#121A29] border border-white/10 p-5 rounded-lg space-y-3"
                 >
                   <input
-                    className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     placeholder="Haber Başlığı"
                     value={newsTitle}
                     onChange={(e) => setNewsTitle(e.target.value)}
                     required
                   />
                   <label
-                    className={`flex items-center justify-center gap-2 bg-[#F7F6F3] border border-dashed border-black/25 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
+                    className={`flex items-center justify-center gap-2 bg-[#0B0F17] border border-dashed border-white/25 text-slate-200 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
                   >
-                    <Upload className="w-4 h-4 text-[#E85A2A]" />
+                    <Upload className="w-4 h-4 text-amber-400" />
                     <span>{newsImgData ? "Kapak Seçildi" : "Kapak Yükle"}</span>
                     <input
                       type="file"
@@ -3847,13 +3862,13 @@ export default function App() {
                     />
                   </label>
                   <textarea
-                    className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     rows="4"
                     value={newsBody}
                     onChange={(e) => setNewsBody(e.target.value)}
                   />
                   <button
-                    className={`bg-[#E85A2A] text-white font-bold px-5 py-2 rounded-md text-sm ${btnAnim}`}
+                    className={`bg-amber-400 text-[#0B0F17] font-black px-5 py-2 rounded-md text-sm ${btnAnim}`}
                   >
                     Haber Yayınla
                   </button>
@@ -3862,13 +3877,13 @@ export default function App() {
                 {news.map((n) => (
                   <div
                     key={n.id}
-                    className="flex justify-between items-center bg-white border border-black/10 p-3 rounded-md text-sm"
+                    className="flex justify-between items-center bg-[#121A29] border border-white/10 p-3 rounded-md text-sm"
                   >
-                    <b>{n.title}</b>
+                    <b className="text-white">{n.title}</b>
                     <button
                       type="button"
                       onClick={() => deleteNews(n.id)}
-                      className={`bg-red-50 text-red-700 border border-red-200 px-3 py-1 rounded-sm text-xs font-semibold flex items-center gap-1 ${btnAnim}`}
+                      className={`bg-red-500/20 text-red-300 border border-red-400/30 px-3 py-1 rounded-sm text-xs font-semibold flex items-center gap-1 ${btnAnim}`}
                     >
                       <Trash2 className="w-3.5 h-3.5" /> Sil
                     </button>
@@ -3881,23 +3896,23 @@ export default function App() {
               <div className="space-y-3">
                 <form
                   onSubmit={addRule}
-                  className="bg-white border border-black/10 p-5 rounded-lg space-y-3"
+                  className="bg-[#121A29] border border-white/10 p-5 rounded-lg space-y-3"
                 >
                   <input
-                    className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     placeholder="Kural Başlığı"
                     value={ruleTitle}
                     onChange={(e) => setRuleTitle(e.target.value)}
                     required
                   />
                   <textarea
-                    className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     rows="2"
                     value={ruleBody}
                     onChange={(e) => setRuleBody(e.target.value)}
                   />
                   <button
-                    className={`bg-[#E85A2A] text-white font-bold px-5 py-2 rounded-md text-sm ${btnAnim}`}
+                    className={`bg-amber-400 text-[#0B0F17] font-black px-5 py-2 rounded-md text-sm ${btnAnim}`}
                   >
                     + Kural Ekle
                   </button>
@@ -3905,13 +3920,13 @@ export default function App() {
                 {rules.map((r) => (
                   <div
                     key={r.id}
-                    className="flex justify-between items-center bg-white border border-black/10 p-3 rounded-md text-sm"
+                    className="flex justify-between items-center bg-[#121A29] border border-white/10 p-3 rounded-md text-sm"
                   >
-                    <span>{r.title}</span>
+                    <span className="text-white">{r.title}</span>
                     <button
                       type="button"
                       onClick={() => deleteDoc(doc(db, "rules", r.id))}
-                      className={`text-red-600 ${btnAnim}`}
+                      className={`text-red-400 ${btnAnim}`}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -3924,11 +3939,11 @@ export default function App() {
               <div className="grid md:grid-cols-2 gap-5">
                 <form
                   onSubmit={giveAward}
-                  className="bg-white border border-black/10 p-5 rounded-lg space-y-3"
+                  className="bg-[#121A29] border border-white/10 p-5 rounded-lg space-y-3"
                 >
-                  <h2 className="font-bold text-[#E85A2A]">Logolu Ödül Tanımla</h2>
+                  <h2 className="font-bold text-amber-400">Logolu Ödül Tanımla</h2>
                   <select
-                    className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     value={awardTargetType}
                     onChange={(e) => {
                       setAwardTargetType(e.target.value);
@@ -3939,7 +3954,7 @@ export default function App() {
                     <option value="team">Takım</option>
                   </select>
                   <select
-                    className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     value={awardTargetId}
                     onChange={(e) => setAwardTargetId(e.target.value)}
                     required
@@ -3952,17 +3967,17 @@ export default function App() {
                     ))}
                   </select>
                   <input
-                    className="w-full bg-[#F7F6F3] border border-black/15 rounded-md px-3 py-2 text-sm"
+                    className="w-full bg-[#0B0F17] border border-white/15 text-white rounded-md px-3 py-2 text-sm"
                     placeholder="Ödül Adı (ör. Sezon 1 Şampiyonu)"
                     value={awardText}
                     onChange={(e) => setAwardText(e.target.value)}
                     required
                   />
                   <label
-                    className={`flex items-center justify-center gap-2 bg-[#F7F6F3] border border-dashed border-black/25 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
+                    className={`flex items-center justify-center gap-2 bg-[#0B0F17] border border-dashed border-white/25 text-slate-200 rounded-md px-3 py-2.5 text-sm ${btnAnim}`}
                   >
-                    <Upload className="w-4 h-4 text-[#E85A2A]" />
-                    <span>{awardLogoData ? "Ödül Logosu Seçildi" : "Ödül Logosu Yükle"}</span>
+                    <Upload className="w-4 h-4 text-amber-400" />
+                    <span>{awardLogoData ? "Ödül Logosu Seçildi" : "Ödül Logosu (PNG/SVG)"}</span>
                     <input
                       type="file"
                       accept="image/*"
@@ -3971,14 +3986,14 @@ export default function App() {
                     />
                   </label>
                   <button
-                    className={`bg-[#E85A2A] text-white font-bold px-5 py-2 rounded-md text-sm flex items-center gap-1.5 ${btnAnim}`}
+                    className={`bg-amber-400 text-[#0B0F17] font-black px-5 py-2 rounded-md text-sm flex items-center gap-1.5 ${btnAnim}`}
                   >
                     <Plus className="w-4 h-4" /> Ödülü Tanımla
                   </button>
                 </form>
 
-                <div className="bg-white border border-black/10 p-5 rounded-lg space-y-3 max-h-[460px] overflow-y-auto">
-                  <h2 className="font-bold text-[#111315]">Verilen Ödüller (Geri Al)</h2>
+                <div className="bg-[#121A29] border border-white/10 p-5 rounded-lg space-y-3 max-h-[460px] overflow-y-auto">
+                  <h2 className="font-bold text-white">Verilen Ödüller (Geri Al)</h2>
                   {[
                     ...teams.flatMap((t) =>
                       normalizeAwards(t.awards).map((a) => ({
@@ -3997,7 +4012,7 @@ export default function App() {
                       }))
                     ),
                   ].length === 0 ? (
-                    <div className="text-xs text-gray-500">Henüz ödül verilmemiş.</div>
+                    <div className="text-xs text-slate-400">Henüz ödül verilmemiş.</div>
                   ) : (
                     [
                       ...teams.flatMap((t) =>
@@ -4019,27 +4034,27 @@ export default function App() {
                     ].map((row) => (
                       <div
                         key={`${row.type}_${row.targetId}_${row.award.id}`}
-                        className="flex items-center justify-between gap-2 bg-[#F7F6F3] border border-black/10 p-2.5 rounded-md text-xs"
+                        className="flex items-center justify-between gap-2 bg-[#0B0F17] border border-white/10 p-2.5 rounded-md text-xs"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           {row.award.logoUrl ? (
                             <img
                               src={row.award.logoUrl}
                               alt=""
-                              className="w-8 h-8 rounded-sm object-cover shrink-0"
+                              className="w-8 h-8 rounded-sm object-contain shrink-0"
                             />
                           ) : (
-                            <Award className="w-5 h-5 text-[#E85A2A] shrink-0" />
+                            <Award className="w-5 h-5 text-amber-400 shrink-0" />
                           )}
                           <div className="truncate">
-                            <div className="font-bold truncate">{row.award.title}</div>
-                            <div className="text-gray-500 truncate">{row.targetLabel}</div>
+                            <div className="font-bold text-white truncate">{row.award.title}</div>
+                            <div className="text-slate-400 truncate">{row.targetLabel}</div>
                           </div>
                         </div>
                         <button
                           type="button"
                           onClick={() => revokeAward(row.type, row.targetId, row.award)}
-                          className={`bg-red-50 text-red-700 border border-red-200 px-2.5 py-1 rounded-sm font-semibold flex items-center gap-1 shrink-0 ${btnAnim}`}
+                          className={`bg-red-500/20 text-red-300 border border-red-400/30 px-2.5 py-1 rounded-sm font-semibold flex items-center gap-1 shrink-0 ${btnAnim}`}
                         >
                           <Undo2 className="w-3.5 h-3.5" /> Geri Al
                         </button>
@@ -4055,9 +4070,9 @@ export default function App() {
                 {teams.map((t) => (
                   <div
                     key={t.id}
-                    className="flex justify-between items-center bg-white border border-black/10 p-3 rounded-md text-sm"
+                    className="flex justify-between items-center bg-[#121A29] border border-white/10 p-3 rounded-md text-sm"
                   >
-                    <span>
+                    <span className="text-slate-200">
                       <b>{t.name}</b> — {t.captainTag}
                     </span>
                     <div className="flex gap-2">
@@ -4066,14 +4081,14 @@ export default function App() {
                         onClick={() =>
                           updateDoc(doc(db, "teams", t.id), { logoUrl: "" })
                         }
-                        className={`bg-amber-50 text-amber-800 border border-amber-200 px-3 py-1 rounded-sm flex items-center gap-1 ${btnAnim}`}
+                        className={`bg-amber-500/20 text-amber-200 border border-amber-400/30 px-3 py-1 rounded-sm flex items-center gap-1 ${btnAnim}`}
                       >
                         <ImageOff className="w-3.5 h-3.5" /> Logoyu Kaldır
                       </button>
                       <button
                         type="button"
                         onClick={() => deleteTeam(t)}
-                        className={`bg-red-50 text-red-700 border border-red-200 px-3 py-1 rounded-sm flex items-center gap-1 ${btnAnim}`}
+                        className={`bg-red-500/20 text-red-300 border border-red-400/30 px-3 py-1 rounded-sm flex items-center gap-1 ${btnAnim}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" /> Sil
                       </button>
