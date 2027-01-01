@@ -29,6 +29,7 @@ import {
   Pin,
   Plus,
   RefreshCw,
+  Save,
   Search,
   Send,
   Shield,
@@ -162,6 +163,9 @@ export default function App() {
   const [posts, setPosts] = useState([]);
   const [tournaments, setTournaments] = useState([]);
   const [registrations, setRegistrations] = useState([]);
+  const [standingsRows, setStandingsRows] = useState([]);
+  const [standingDrafts, setStandingDrafts] = useState({});
+  const [selectedStandingTourId, setSelectedStandingTourId] = useState("");
   const [invites, setInvites] = useState([]);
   const [news, setNews] = useState([]);
   const [rules, setRules] = useState([]);
@@ -229,9 +233,7 @@ export default function App() {
   const [awardText, setAwardText] = useState("");
   const [awardLogoData, setAwardLogoData] = useState("");
 
-  const notify = (msg, type = "ok") => {
-    setNotice({ msg, type });
-  };
+  const notify = (msg, type = "ok") => setNotice({ msg, type });
 
   useEffect(() => {
     if (!notice) return;
@@ -314,14 +316,15 @@ export default function App() {
       setDmMessages,
       (a, b) => (a.createdAt || 0) - (b.createdAt || 0)
     );
-    const u13 = onSnapshot(collection(db, "deletedUsers"), (snap) => {
+    const u13 = bindCol("tournamentStandings", setStandingsRows);
+    const u14 = onSnapshot(collection(db, "deletedUsers"), (snap) => {
       const map = {};
       snap.docs.forEach((d) => {
         map[d.id] = d.data();
       });
       setDeletedUsersMap(map);
     });
-    const u14 = onSnapshot(doc(db, "homeConfig", "main"), (snap) => {
+    const u15 = onSnapshot(doc(db, "homeConfig", "main"), (snap) => {
       if (snap.exists()) {
         const merged = { ...DEFAULT_HOME, ...snap.data() };
         setHomeConfig(merged);
@@ -330,11 +333,25 @@ export default function App() {
     });
 
     return () => {
-      [u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14].forEach(
+      [u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15].forEach(
         (fn) => fn && fn()
       );
     };
   }, []);
+
+  useEffect(() => {
+    if (!selectedStandingTourId && tournaments.length > 0) {
+      setSelectedStandingTourId(tournaments[0].id);
+    }
+  }, [tournaments, selectedStandingTourId]);
+
+  const activeUserMap = useMemo(() => {
+    const map = new Map();
+    users.forEach((u) => {
+      if (!u.banned && !deletedUsersMap[u.id]) map.set(u.id, u);
+    });
+    return map;
+  }, [users, deletedUsersMap]);
 
   const currentProfile = useMemo(
     () => users.find((u) => u.id === user?.uid) || null,
@@ -385,10 +402,11 @@ export default function App() {
   }, [teams, user]);
 
   const isCaptain = Boolean(user && myTeam && myTeam.captainId === user.uid);
-  const myFriends = useMemo(
-    () => (Array.isArray(currentProfile?.friends) ? currentProfile.friends : []),
-    [currentProfile]
-  );
+
+  const activeFriends = useMemo(() => {
+    const raw = Array.isArray(currentProfile?.friends) ? currentProfile.friends : [];
+    return raw.filter((id) => activeUserMap.has(id));
+  }, [currentProfile, activeUserMap]);
 
   const myInvites = useMemo(
     () =>
@@ -405,6 +423,60 @@ export default function App() {
       (r) => teamIds.has(r.teamId) && tourIds.has(r.tournamentId)
     );
   }, [registrations, teams, tournaments]);
+
+  const visiblePosts = useMemo(
+    () => posts.filter((p) => !deletedUsersMap[p.authorId]),
+    [posts, deletedUsersMap]
+  );
+
+  const generalStandings = useMemo(() => {
+    const totals = new Map();
+    teams.forEach((t) => {
+      totals.set(t.id, { team: t, points: 0, wins: 0, kills: 0 });
+    });
+    standingsRows.forEach((row) => {
+      const entry = totals.get(row.teamId);
+      if (!entry) return;
+      entry.points += Number(row.points) || 0;
+      entry.wins += Number(row.wins) || 0;
+      entry.kills += Number(row.kills) || 0;
+    });
+    return Array.from(totals.values()).sort(
+      (a, b) => b.points - a.points || b.wins - a.wins || b.kills - a.kills
+    );
+  }, [teams, standingsRows]);
+
+  const selectedTournamentStandings = useMemo(() => {
+    if (!selectedStandingTourId) return [];
+    const teamMap = new Map(teams.map((t) => [t.id, t]));
+    const rowsMap = new Map();
+
+    effectiveRegistrations
+      .filter((r) => r.tournamentId === selectedStandingTourId)
+      .forEach((r) => {
+        const team = teamMap.get(r.teamId);
+        if (team) {
+          rowsMap.set(team.id, { team, points: 0, wins: 0, kills: 0 });
+        }
+      });
+
+    standingsRows
+      .filter((r) => r.tournamentId === selectedStandingTourId)
+      .forEach((r) => {
+        const team = teamMap.get(r.teamId);
+        if (!team) return;
+        rowsMap.set(team.id, {
+          team,
+          points: Number(r.points) || 0,
+          wins: Number(r.wins) || 0,
+          kills: Number(r.kills) || 0,
+        });
+      });
+
+    return Array.from(rowsMap.values()).sort(
+      (a, b) => b.points - a.points || b.wins - a.wins || b.kills - a.kills
+    );
+  }, [selectedStandingTourId, teams, effectiveRegistrations, standingsRows]);
 
   const snowActive = Boolean(homeConfig.winterTheme || profileSnowEnabled);
 
@@ -425,18 +497,11 @@ export default function App() {
     [news, selectedNewsId]
   );
 
-  const featuredTeam = useMemo(() => {
-    if (teams.length === 0) return null;
-    return [...teams].sort(
-      (a, b) =>
-        normalizeAwards(b.awards).length - normalizeAwards(a.awards).length ||
-        (b.members?.length || 0) - (a.members?.length || 0)
-    )[0];
-  }, [teams]);
+  const featuredTeam = generalStandings[0]?.team || teams[0] || null;
 
   const recentActivity = useMemo(() => {
     const items = [
-      ...posts.slice(0, 3).map((p) => ({
+      ...visiblePosts.slice(0, 3).map((p) => ({
         id: `post_${p.id}`,
         badge: p.type === "lft" ? "LFT" : "LFP",
         text: p.title,
@@ -462,37 +527,28 @@ export default function App() {
       })),
     ];
     return items.sort((a, b) => b.at - a.at).slice(0, 4);
-  }, [posts, teams, tournaments]);
+  }, [visiblePosts, teams, tournaments]);
 
   const filteredPlayers = useMemo(() => {
     const q = playerSearch.trim().toLowerCase();
-    return users.filter((u) => {
-      if (u.banned) return false;
+    return Array.from(activeUserMap.values()).filter((u) => {
       if (playerPlatformFilter !== "ALL" && (u.platform || "PS5") !== playerPlatformFilter)
         return false;
       if (!q) return true;
-      const hay = [
-        u.gamerTag,
-        u.role,
-        u.playstyle,
-        u.platform,
-        u.perspective,
-      ]
+      const hay = [u.gamerTag, u.role, u.playstyle, u.platform, u.perspective]
         .filter(Boolean)
         .join(" ")
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [users, playerSearch, playerPlatformFilter]);
+  }, [activeUserMap, playerSearch, playerPlatformFilter]);
 
   const friendProfiles = useMemo(() => {
     const q = friendSearch.trim().toLowerCase();
-    return users.filter((u) => {
-      if (!myFriends.includes(u.id) || u.banned) return false;
-      if (!q) return true;
-      return (u.gamerTag || "").toLowerCase().includes(q);
-    });
-  }, [users, myFriends, friendSearch]);
+    return activeFriends
+      .map((id) => activeUserMap.get(id))
+      .filter((u) => u && (!q || (u.gamerTag || "").toLowerCase().includes(q)));
+  }, [activeFriends, activeUserMap, friendSearch]);
 
   const userTeamOf = (u) => teams.find((t) => t.id === u?.teamId) || null;
 
@@ -509,17 +565,17 @@ export default function App() {
 
   const dmContacts = useMemo(() => {
     if (!user) return [];
-    const set = new Set(myFriends);
+    const set = new Set(activeFriends);
     dmMessages.forEach((m) => {
       if (m.participants?.includes(user.uid)) {
         m.participants.forEach((id) => {
-          if (id !== user.uid) set.add(id);
+          if (id !== user.uid && activeUserMap.has(id)) set.add(id);
         });
       }
     });
     if (dmPeerId && dmPeerId !== user.uid) set.add(dmPeerId);
     return Array.from(set);
-  }, [dmMessages, user, dmPeerId, myFriends]);
+  }, [dmMessages, user, dmPeerId, activeFriends, activeUserMap]);
 
   const handleImagePick = (e, setter, maxSize = 480) => {
     const file = e.target.files?.[0];
@@ -638,11 +694,60 @@ export default function App() {
 
   const toggleFriend = async (targetUid) => {
     if (!user || targetUid === user.uid) return;
-    const exists = myFriends.includes(targetUid);
+    const exists = activeFriends.includes(targetUid);
     await updateDoc(doc(db, "users", user.uid), {
       friends: exists ? arrayRemove(targetUid) : arrayUnion(targetUid),
     });
     notify(exists ? "Arkadaşlıktan çıkarıldı." : "Arkadaş eklendi.");
+  };
+
+  const pruneDeadFriends = async () => {
+    if (!user) return;
+    const raw = Array.isArray(currentProfile?.friends) ? currentProfile.friends : [];
+    const dead = raw.filter((uid) => !activeUserMap.has(uid));
+    if (dead.length === 0) return notify("Temizlenecek silinmiş hesap yok.");
+    await setDoc(doc(db, "users", user.uid), { friends: activeFriends }, { merge: true });
+    notify(`${dead.length} silinmiş hesap arkadaş listesinden çıkarıldı.`);
+  };
+
+  const purgeDeletedUserPosts = async () => {
+    if (!isAdmin) return;
+    const deadPosts = posts.filter((p) => deletedUsersMap[p.authorId]);
+    for (const p of deadPosts) {
+      await deleteDoc(doc(db, "posts", p.id)).catch(() => {});
+    }
+    notify(`${deadPosts.length} eski ilan temizlendi.`);
+  };
+
+  const saveTournamentStandingRow = async (tourId, teamId) => {
+    if (!isAdmin || !tourId || !teamId) return;
+    setBusy(true);
+    try {
+      const key = `${tourId}__${teamId}`;
+      const existing = standingsRows.find(
+        (r) => r.tournamentId === tourId && r.teamId === teamId
+      );
+      const draft = standingDrafts[key] || {
+        points: existing?.points || 0,
+        wins: existing?.wins || 0,
+        kills: existing?.kills || 0,
+      };
+      const payload = {
+        tournamentId: tourId,
+        teamId,
+        points: Number(draft.points) || 0,
+        wins: Number(draft.wins) || 0,
+        kills: Number(draft.kills) || 0,
+        updatedAt: Date.now(),
+      };
+      const docId = existing?.id || key;
+      await setDoc(doc(db, "tournamentStandings", docId), payload, { merge: true });
+      notify("Turnuva puanı kaydedildi.");
+    } catch (err) {
+      notify(`Puan kaydedilemedi (${err?.code || "yetki/bağlantı"})`, "err");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const createTeam = async (e) => {
@@ -794,17 +899,13 @@ export default function App() {
     notify("Başvuru alındı.");
   };
 
-  // Turnuva başvuru onay/red (Firestore + anlık state senkronu)
   const setRegistrationStatus = async (regId, nextStatus) => {
     if (!isAdmin || !regId) return;
     setBusy(true);
     try {
       const targetRef = doc(db, "registrations", regId);
       try {
-        await updateDoc(targetRef, {
-          status: nextStatus,
-          updatedAt: Date.now(),
-        });
+        await updateDoc(targetRef, { status: nextStatus, updatedAt: Date.now() });
       } catch {
         await setDoc(
           targetRef,
@@ -812,20 +913,16 @@ export default function App() {
           { merge: true }
         );
       }
-
       setRegistrations((prev) =>
-        prev.map((item) =>
-          item.id === regId ? { ...item, status: nextStatus } : item
-        )
+        prev.map((item) => (item.id === regId ? { ...item, status: nextStatus } : item))
       );
-
       notify(
         nextStatus === "approved"
           ? "Turnuva kaydı onaylandı."
           : "Turnuva kaydı reddedildi."
       );
     } catch (err) {
-      notify(`Onay işlemi başarısız (${err?.code || "yetki/bağlantı"})`, "err");
+      notify(`Onay başarısız (${err?.code || "yetki/bağlantı"})`, "err");
     } finally {
       setBusy(false);
     }
@@ -833,15 +930,17 @@ export default function App() {
 
   const sendChatMessage = async (e) => {
     e.preventDefault();
-    if (!user || !chatText.trim()) return;
+    const activeAuthUser = auth.currentUser || user;
+    if (!activeAuthUser || !chatText.trim()) return;
     const text = chatText.trim();
-    const senderTag = currentProfile?.gamerTag || fallbackTagFromUid(user.uid);
+    const senderTag = currentProfile?.gamerTag || fallbackTagFromUid(activeAuthUser.uid);
     const senderAvatar = currentProfile?.avatarUrl || makeAvatar(senderTag);
+    setBusy(true);
     try {
       if (chatChannel === "global") {
         await addDoc(collection(db, "globalMessages"), {
           text,
-          senderId: user.uid,
+          senderId: activeAuthUser.uid,
           senderTag,
           senderAvatar,
           createdAt: Date.now(),
@@ -851,18 +950,19 @@ export default function App() {
         await addDoc(collection(db, "teamMessages"), {
           teamId: myTeam.id,
           text,
-          senderId: user.uid,
+          senderId: activeAuthUser.uid,
           senderTag,
           senderAvatar,
           createdAt: Date.now(),
         });
       } else if (chatChannel === "dm") {
-        if (!dmPeerId || dmPeerId === user.uid) return notify("Kişi seç.", "err");
+        if (!dmPeerId || dmPeerId === activeAuthUser.uid)
+          return notify("Sol listeden kişi seç.", "err");
         await addDoc(collection(db, "dms"), {
-          threadKey: dmThreadKey(user.uid, dmPeerId),
-          participants: [user.uid, dmPeerId],
+          threadKey: dmThreadKey(activeAuthUser.uid, dmPeerId),
+          participants: [activeAuthUser.uid, dmPeerId],
           text,
-          senderId: user.uid,
+          senderId: activeAuthUser.uid,
           senderTag,
           senderAvatar,
           createdAt: Date.now(),
@@ -870,7 +970,9 @@ export default function App() {
       }
       setChatText("");
     } catch (err) {
-      notify(`Gönderilemedi (${err?.code || "hata"})`, "err");
+      notify(`Mesaj gönderilemedi (${err?.code || "permission-denied"})`, "err");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -1172,7 +1274,7 @@ export default function App() {
                 {snowActive && <Snowflake className="w-3.5 h-3.5 text-sky-300" />}
               </div>
               <div className="text-[11px] text-slate-400">
-                {teams.length} Takım · {users.length} Oyuncu
+                {teams.length} Takım · {activeUserMap.size} Oyuncu
               </div>
             </div>
           </button>
@@ -1181,7 +1283,12 @@ export default function App() {
             {[
               { id: "home", label: "Ana Sayfa", icon: Home },
               { id: "players", label: "Oyuncular", icon: UserCheck },
-              { id: "friends", label: "Arkadaşlar", icon: Heart, badge: myFriends.length },
+              {
+                id: "friends",
+                label: "Arkadaşlar",
+                icon: Heart,
+                badge: activeFriends.length,
+              },
               { id: "teams", label: "Takımlar", icon: Users },
               { id: "market", label: "İlanlar", icon: Search },
               { id: "tournaments", label: "Turnuvalar", icon: Trophy },
@@ -1223,7 +1330,7 @@ export default function App() {
                 className={`${glassBtn} flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold ${
                   activeTab === "myteam"
                     ? "bg-sky-400/20 text-sky-200 border-sky-300/45"
-                    : "bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/[0.09]"
+                    : "bg-white/[0.04] text-slate-300 border-white/10"
                 }`}
               >
                 <Shield className="w-3.5 h-3.5" />
@@ -1236,7 +1343,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setActiveTab("profile")}
-                  className={`${glassBtn} flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold bg-orange-500/15 text-orange-200 border-orange-400/35 hover:bg-orange-500/25`}
+                  className={`${glassBtn} flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold bg-orange-500/15 text-orange-200 border-orange-400/35`}
                 >
                   <User className="w-3.5 h-3.5" />
                   {currentProfile?.gamerTag || fallbackTagFromUid(user.uid)}
@@ -1250,7 +1357,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveTab("admin")}
-                    className={`${glassBtn} flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold bg-rose-500/15 text-rose-200 border-rose-400/40 hover:bg-rose-500/25`}
+                    className={`${glassBtn} flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold bg-rose-500/15 text-rose-200 border-rose-400/40`}
                   >
                     <Lock className="w-3.5 h-3.5" />
                     Admin
@@ -1290,7 +1397,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Tournament Modal (Puan tablosuz, cam onay butonlu) */}
       {inspectedTournament && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
           <div className="pk-glass-card rounded-2xl max-w-2xl w-full overflow-hidden max-h-[88vh] flex flex-col pk-tab-anim">
@@ -1371,7 +1477,7 @@ export default function App() {
                                 type="button"
                                 disabled={busy || r.status === "approved"}
                                 onClick={() => setRegistrationStatus(r.id, "approved")}
-                                className={`${glassBtn} px-3 py-1 rounded-lg text-xs font-bold bg-emerald-500/20 text-emerald-200 border-emerald-400/40 hover:bg-emerald-500/35`}
+                                className={`${glassBtn} px-3 py-1 rounded-lg text-xs font-bold bg-emerald-500/20 text-emerald-200 border-emerald-400/40`}
                               >
                                 Onayla
                               </button>
@@ -1379,7 +1485,7 @@ export default function App() {
                                 type="button"
                                 disabled={busy || r.status === "rejected"}
                                 onClick={() => setRegistrationStatus(r.id, "rejected")}
-                                className={`${glassBtn} px-3 py-1 rounded-lg text-xs font-bold bg-rose-500/20 text-rose-200 border-rose-400/40 hover:bg-rose-500/35`}
+                                className={`${glassBtn} px-3 py-1 rounded-lg text-xs font-bold bg-rose-500/20 text-rose-200 border-rose-400/40`}
                               >
                                 Reddet
                               </button>
@@ -1426,7 +1532,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Team Modal */}
       {inspectedTeam && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
           <div className="pk-glass-card rounded-2xl max-w-xl w-full p-6 space-y-5 max-h-[88vh] overflow-y-auto pk-tab-anim">
@@ -1555,7 +1660,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Player Modal */}
       {inspectedUser && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
           <div className="pk-glass-card rounded-2xl max-w-md w-full overflow-hidden max-h-[88vh] flex flex-col pk-tab-anim">
@@ -1652,12 +1756,12 @@ export default function App() {
                     type="button"
                     onClick={() => toggleFriend(inspectedUser.id)}
                     className={`${glassBtn} px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
-                      myFriends.includes(inspectedUser.id)
+                      activeFriends.includes(inspectedUser.id)
                         ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/40"
                         : "bg-white/10 text-white border-white/15"
                     }`}
                   >
-                    {myFriends.includes(inspectedUser.id) ? (
+                    {activeFriends.includes(inspectedUser.id) ? (
                       <>
                         <Check className="w-3.5 h-3.5" /> Arkadaş
                       </>
@@ -1828,19 +1932,207 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveTab("teams")}
-                    className={`${glassBtn} px-6 py-3 rounded-xl text-sm font-black bg-amber-400/25 text-amber-100 border-amber-300/50 hover:bg-amber-400/40 shadow-[0_0_28px_rgba(251,191,36,0.18)]`}
+                    className={`${glassBtn} px-6 py-3 rounded-xl text-sm font-black bg-amber-400/25 text-amber-100 border-amber-300/50`}
                   >
                     Takımlar
                   </button>
                   <button
                     type="button"
                     onClick={() => setActiveTab("tournaments")}
-                    className={`${glassBtn} px-6 py-3 rounded-xl text-sm font-bold bg-sky-400/15 text-sky-100 border-sky-300/35 hover:bg-sky-400/25`}
+                    className={`${glassBtn} px-6 py-3 rounded-xl text-sm font-bold bg-sky-400/15 text-sky-100 border-sky-300/35`}
                   >
                     Turnuvalar
                   </button>
                 </div>
               </div>
+            </section>
+
+            <section className="pk-glass-card rounded-2xl p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                    Genel Sıralama
+                  </span>
+                  <h2 className="text-xl font-black text-white">
+                    Sezon Toplam Puan Tablosu
+                  </h2>
+                </div>
+                <span className="text-xs text-slate-400">
+                  Tüm turnuvalardan gelen manuel puanların toplamı
+                </span>
+              </div>
+
+              {generalStandings.length === 0 ? (
+                <div className="text-xs text-slate-400 py-3">Henüz takım yok.</div>
+              ) : (
+                <div className="divide-y divide-white/10">
+                  {generalStandings.slice(0, 8).map((row, idx) => (
+                    <button
+                      type="button"
+                      key={row.team.id}
+                      onClick={() => setInspectedTeamId(row.team.id)}
+                      className="w-full flex items-center justify-between gap-3 py-3 px-2 hover:bg-white/[0.04] rounded-xl transition text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-black border ${
+                            idx === 0
+                              ? "bg-amber-400/25 text-amber-200 border-amber-300/45"
+                              : idx === 1
+                              ? "bg-slate-300/15 text-slate-200 border-white/20"
+                              : idx === 2
+                              ? "bg-orange-400/15 text-orange-200 border-orange-300/30"
+                              : "bg-white/5 text-slate-400 border-white/10"
+                          }`}
+                        >
+                          {idx + 1}
+                        </span>
+                        <img
+                          src={row.team.logoUrl || makeAvatar(row.team.name)}
+                          alt=""
+                          className="w-8 h-8 rounded-lg object-contain bg-white/5 p-0.5 border border-white/10"
+                        />
+                        <div className="truncate">
+                          <div className="font-bold text-white text-sm truncate">
+                            {row.team.name}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {row.wins} W · {row.kills} Kill
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-base font-black text-amber-300">
+                          {row.points} <span className="text-[11px] font-semibold">PUAN</span>
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="pk-glass-card rounded-2xl p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                    Turnuva Sıralaması
+                  </span>
+                  <h2 className="text-xl font-black text-white">
+                    Turnuvaya Özel Puan Tablosu
+                  </h2>
+                </div>
+                <select
+                  className="bg-white/[0.06] border border-white/15 text-white rounded-xl px-3.5 py-2 text-xs font-bold"
+                  value={selectedStandingTourId}
+                  onChange={(e) => setSelectedStandingTourId(e.target.value)}
+                >
+                  {tournaments.length === 0 ? (
+                    <option value="">Turnuva yok</option>
+                  ) : (
+                    tournaments.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+
+              {selectedTournamentStandings.length === 0 ? (
+                <div className="text-xs text-slate-400 py-3">
+                  Bu turnuva için kayıtlı veya puanlanmış takım yok.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {selectedTournamentStandings.map((row, idx) => {
+                    const key = `${selectedStandingTourId}__${row.team.id}`;
+                    const draft = standingDrafts[key] || {
+                      points: row.points,
+                      wins: row.wins,
+                      kills: row.kills,
+                    };
+                    return (
+                      <div
+                        key={key}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white/[0.04] border border-white/10 px-4 py-2.5"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="text-xs font-black text-sky-300 w-6">
+                            #{idx + 1}
+                          </span>
+                          <span className="font-bold text-white text-sm truncate">
+                            {row.team.name}
+                          </span>
+                        </div>
+
+                        {isAdmin ? (
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <label className="flex items-center gap-1 text-slate-300">
+                              Puan
+                              <input
+                                type="number"
+                                className="w-16 bg-black/40 border border-white/15 rounded-lg px-2 py-1 text-amber-200 font-bold"
+                                value={draft.points}
+                                onChange={(e) =>
+                                  setStandingDrafts((prev) => ({
+                                    ...prev,
+                                    [key]: { ...draft, points: e.target.value },
+                                  }))
+                                }
+                              />
+                            </label>
+                            <label className="flex items-center gap-1 text-slate-300">
+                              W
+                              <input
+                                type="number"
+                                className="w-14 bg-black/40 border border-white/15 rounded-lg px-2 py-1 text-white"
+                                value={draft.wins}
+                                onChange={(e) =>
+                                  setStandingDrafts((prev) => ({
+                                    ...prev,
+                                    [key]: { ...draft, wins: e.target.value },
+                                  }))
+                                }
+                              />
+                            </label>
+                            <label className="flex items-center gap-1 text-slate-300">
+                              Kill
+                              <input
+                                type="number"
+                                className="w-14 bg-black/40 border border-white/15 rounded-lg px-2 py-1 text-white"
+                                value={draft.kills}
+                                onChange={(e) =>
+                                  setStandingDrafts((prev) => ({
+                                    ...prev,
+                                    [key]: { ...draft, kills: e.target.value },
+                                  }))
+                                }
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                saveTournamentStandingRow(selectedStandingTourId, row.team.id)
+                              }
+                              className={`${glassBtn} px-3 py-1.5 rounded-lg font-bold bg-emerald-500/20 text-emerald-200 border-emerald-400/40 flex items-center gap-1`}
+                            >
+                              <Save className="w-3.5 h-3.5" /> Kaydet
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-4 text-xs">
+                            <span className="text-slate-400">{row.wins} W</span>
+                            <span className="text-slate-400">{row.kills} Kill</span>
+                            <span className="font-black text-sky-300">{row.points} Puan</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
 
             {homeSlides.length > 0 && (
@@ -1934,7 +2226,9 @@ export default function App() {
                 </div>
                 <div className="pk-glass-card rounded-2xl p-5">
                   <div className="text-xs text-slate-400">Oyuncu</div>
-                  <div className="text-3xl font-black text-white mt-1">{users.length}</div>
+                  <div className="text-3xl font-black text-white mt-1">
+                    {activeUserMap.size}
+                  </div>
                 </div>
                 <div className="pk-glass-card rounded-2xl p-5">
                   <div className="text-xs text-slate-400">Turnuva</div>
@@ -1953,7 +2247,7 @@ export default function App() {
                 >
                   <div className="space-y-3">
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                      <Crown className="w-3.5 h-3.5" /> Haftanın Takımı
+                      <Crown className="w-3.5 h-3.5" /> Lider Takım
                     </span>
                     <div className="flex items-center gap-4">
                       <img
@@ -1993,7 +2287,7 @@ export default function App() {
                         type="button"
                         key={act.id}
                         onClick={act.onClick}
-                        className={`${glassBtn} w-full flex items-center justify-between gap-3 bg-white/[0.03] border-white/10 hover:border-amber-300/35 rounded-xl px-3.5 py-2 text-left`}
+                        className={`${glassBtn} w-full flex items-center justify-between gap-3 bg-white/[0.03] border-white/10 rounded-xl px-3.5 py-2 text-left`}
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-white truncate">{act.text}</div>
@@ -2008,27 +2302,6 @@ export default function App() {
                 )}
               </div>
             </div>
-
-            {news[0] && (
-              <div
-                onClick={() => {
-                  setSelectedNewsId(news[0].id);
-                  setActiveTab("news");
-                }}
-                className={`${glassBtn} pk-glass-card rounded-2xl overflow-hidden grid md:grid-cols-2 hover:border-amber-300/40`}
-              >
-                {news[0].imageUrl && (
-                  <img src={news[0].imageUrl} alt="" className="w-full h-56 object-cover" />
-                )}
-                <div className="p-6 flex flex-col justify-center space-y-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                    {homeConfig.newsEyebrow}
-                  </span>
-                  <h2 className="text-2xl font-black text-white">{news[0].title}</h2>
-                  <p className="text-sm text-slate-300 line-clamp-3">{news[0].body}</p>
-                </div>
-              </div>
-            )}
           </div>
         )}
 
@@ -2039,12 +2312,21 @@ export default function App() {
                 <Heart className="text-amber-300" /> Arkadaşlar ({friendProfiles.length})
               </h1>
               {user && (
-                <input
-                  className="bg-white/[0.05] border border-white/15 text-white rounded-xl px-3.5 py-2 text-sm"
-                  placeholder="Ara..."
-                  value={friendSearch}
-                  onChange={(e) => setFriendSearch(e.target.value)}
-                />
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={pruneDeadFriends}
+                    className={`${glassBtn} px-3 py-2 rounded-xl text-xs font-semibold bg-white/10 border-white/15 text-slate-200`}
+                  >
+                    Silinenleri Temizle
+                  </button>
+                  <input
+                    className="bg-white/[0.05] border border-white/15 text-white rounded-xl px-3.5 py-2 text-sm"
+                    placeholder="Ara..."
+                    value={friendSearch}
+                    onChange={(e) => setFriendSearch(e.target.value)}
+                  />
+                </div>
               )}
             </div>
             {!user ? (
@@ -2060,7 +2342,7 @@ export default function App() {
               </div>
             ) : friendProfiles.length === 0 ? (
               <div className="pk-glass-card rounded-2xl p-6 text-center text-sm text-slate-400">
-                Henüz arkadaş yok.
+                Aktif arkadaş yok.
               </div>
             ) : (
               <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4">
@@ -2146,7 +2428,7 @@ export default function App() {
               {filteredPlayers.map((p) => {
                 const tag = p.gamerTag || fallbackTagFromUid(p.id);
                 const ut = userTeamOf(p);
-                const isFriend = myFriends.includes(p.id);
+                const isFriend = activeFriends.includes(p.id);
                 return (
                   <div
                     key={p.id}
@@ -2508,7 +2790,7 @@ export default function App() {
               </form>
             )}
             <div className="grid md:grid-cols-2 gap-4">
-              {posts.map((p) => {
+              {visiblePosts.map((p) => {
                 const author = users.find((u) => u.id === p.authorId);
                 const authorTag = author?.gamerTag || p.authorTag;
                 return (
@@ -2659,10 +2941,10 @@ export default function App() {
               {chatChannel === "dm" && (
                 <div className="pk-glass-card rounded-2xl p-3 space-y-1.5">
                   {users
-                    .filter((u) => u.id !== user?.uid && !u.banned)
+                    .filter((u) => u.id !== user?.uid && !u.banned && !deletedUsersMap[u.id])
                     .sort((a, b) => {
-                      const af = myFriends.includes(a.id) ? 1 : 0;
-                      const bf = myFriends.includes(b.id) ? 1 : 0;
+                      const af = activeFriends.includes(a.id) ? 1 : 0;
+                      const bf = activeFriends.includes(b.id) ? 1 : 0;
                       if (af !== bf) return bf - af;
                       return dmContacts.includes(b.id) ? 1 : dmContacts.includes(a.id) ? -1 : 0;
                     })
@@ -2760,10 +3042,10 @@ export default function App() {
                     placeholder={user ? "Mesaj..." : "Giriş yap"}
                     value={chatText}
                     onChange={(e) => setChatText(e.target.value)}
-                    disabled={!user}
+                    disabled={!user || busy}
                   />
                   <button
-                    disabled={!user}
+                    disabled={!user || busy}
                     className={`${glassBtn} px-4 py-2 rounded-xl text-xs font-black bg-amber-400/25 text-amber-100 border-amber-300/45 flex items-center gap-1.5`}
                   >
                     <Send className="w-3.5 h-3.5" /> Gönder
@@ -2978,9 +3260,18 @@ export default function App() {
 
         {activeTab === "admin" && isAdmin && (
           <div className="space-y-6">
-            <h1 className="text-2xl font-black text-rose-300 flex items-center gap-2">
-              <Lock /> Admin
-            </h1>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h1 className="text-2xl font-black text-rose-300 flex items-center gap-2">
+                <Lock /> Admin
+              </h1>
+              <button
+                type="button"
+                onClick={purgeDeletedUserPosts}
+                className={`${glassBtn} px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-500/20 text-rose-200 border-rose-400/40`}
+              >
+                Silinen Hesap İlanlarını Temizle
+              </button>
+            </div>
             <div className="flex flex-wrap gap-2">
               {[
                 { id: "home", label: "Vitrin" },
