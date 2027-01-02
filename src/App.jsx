@@ -568,6 +568,11 @@ export default function App() {
 
   const isCaptain = !!myTeam && myTeam.captainId === user?.uid;
 
+  const myActivePosts = useMemo(
+    () => (user ? posts.filter((p) => p.authorId === user.uid) : []),
+    [posts, user]
+  );
+
   useEffect(() => {
     if (!myTeam) return;
     setTeamEditName(myTeam.name || "");
@@ -664,8 +669,16 @@ export default function App() {
   );
 
   const completedTournaments = useMemo(
-    () => tournaments.filter((t) => t.status === "finished"),
+    () =>
+      tournaments
+        .filter((t) => t.status === "finished")
+        .sort((a, b) => (b.finishedAt || b.createdAt || 0) - (a.finishedAt || a.createdAt || 0)),
     [tournaments]
+  );
+
+  const recentThreeTournaments = useMemo(
+    () => completedTournaments.slice(0, 3),
+    [completedTournaments]
   );
 
   const pendingRegistrations = useMemo(
@@ -1160,6 +1173,10 @@ export default function App() {
     if (myTeam.members?.includes(targetUserId)) {
       return notify("Oyuncu zaten kadronuzda.", "err");
     }
+    const targetInAnyTeam = teams.some((t) => t.members?.includes(targetUserId));
+    if (targetInAnyTeam) {
+      return notify("Bu oyuncu zaten bir takımda, davet gönderilemez.", "err");
+    }
     try {
       await addDoc(collection(db, "invites"), {
         teamId: myTeam.id,
@@ -1178,6 +1195,7 @@ export default function App() {
 
   const applyToLfpPost = async (post) => {
     if (!user) return notify("Başvurmak için giriş yapın.", "err");
+    if (myTeam) return notify("Zaten bir takımdasın, başka takıma başvuramazsın.", "err");
     if (!post.teamId) return notify("Bu ilana bağlı takım bulunamadı.", "err");
     const targetTeam = teams.find((t) => t.id === post.teamId);
     if (targetTeam?.members?.includes(user.uid)) {
@@ -1210,12 +1228,10 @@ export default function App() {
     if (!user || !isCaptain || !myTeam) return;
     try {
       if (approve) {
-        const applicantSnap = await getDoc(doc(db, "users", app.applicantId)).catch(() => null);
-        const prevTeamId = applicantSnap?.data()?.teamId;
-        if (prevTeamId && prevTeamId !== myTeam.id) {
-          await updateDoc(doc(db, "teams", prevTeamId), {
-            members: arrayRemove(app.applicantId),
-          }).catch(() => {});
+        const applicantInTeam = teams.some((t) => t.members?.includes(app.applicantId));
+        if (applicantInTeam) {
+          await deleteDoc(doc(db, "postApplications", app.id));
+          return notify("Bu oyuncu zaten başka bir takımda.", "err");
         }
         await updateDoc(doc(db, "teams", myTeam.id), {
           members: arrayUnion(app.applicantId),
@@ -1445,7 +1461,8 @@ export default function App() {
   };
 
   const joinTeam = async (team) => {
-    if (!user || myTeam) return;
+    if (!user) return;
+    if (myTeam) return notify("Zaten bir takımdasın, başka takıma katılamazsın.", "err");
     await updateDoc(doc(db, "teams", team.id), { members: arrayUnion(user.uid) });
     await setDoc(doc(db, "users", user.uid), { teamId: team.id }, { merge: true });
     setInspectedTeamId(null);
@@ -1736,7 +1753,7 @@ export default function App() {
             <button onClick={() => openDmWith(u.id)} className={`px-2.5 py-1 rounded-lg text-xs bg-slate-900 ${btnAnim}`}>
               DM
             </button>
-            {isCaptain && (
+            {isCaptain && !uTeam && (
               <button onClick={() => invitePlayerToTeam(u.id, tag)} className={`px-2.5 py-1 rounded-lg text-xs bg-amber-400/20 text-amber-200 ${btnAnim}`}>
                 Davet
               </button>
@@ -1827,7 +1844,7 @@ export default function App() {
             </button>
           )}
 
-          {isLfp && user && post.authorId !== user.uid && !alreadyInPostTeam && (
+          {isLfp && user && post.authorId !== user.uid && !alreadyInPostTeam && !myTeam && (
             <button
               disabled={!!existingPendingApp}
               onClick={() => applyToLfpPost(post)}
@@ -1841,7 +1858,7 @@ export default function App() {
             </button>
           )}
 
-          {!isLfp && isCaptain && user && post.authorId !== user.uid && (
+          {!isLfp && isCaptain && user && post.authorId !== user.uid && !teams.some((t) => t.members?.includes(post.authorId)) && (
             <button
               onClick={() => invitePlayerToTeam(post.authorId, authorTag)}
               className={`px-2.5 py-1 rounded-lg text-[11px] bg-amber-500/15 text-amber-200 flex items-center gap-1 ${btnAnim}`}
@@ -2061,6 +2078,28 @@ export default function App() {
 
         {activeTab === "home" && (
           <div className="space-y-6">
+            <section className="w-full py-5 border-y border-slate-800/70 flex flex-col items-center text-center gap-2">
+              {homeConfig.badge && (
+                <p className="text-[11px] uppercase tracking-[0.28em] text-amber-400 font-bold">
+                  {homeConfig.badge}
+                </p>
+              )}
+              <h1 className="text-4xl sm:text-5xl md:text-6xl font-black tracking-tight text-white">
+                {displaySiteName}
+              </h1>
+              {homeConfig.siteMotto && (
+                <p className="text-sm md:text-base text-amber-200/90 font-medium">
+                  {homeConfig.siteMotto}
+                </p>
+              )}
+              {homeConfig.pinnedNotice && (
+                <p className="text-xs text-slate-400 inline-flex items-center gap-1.5 pt-0.5">
+                  <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>{homeConfig.pinnedNotice}</span>
+                </p>
+              )}
+            </section>
+
             {activeSlide && (
               <section className="rounded-3xl bg-[#0E1525] p-3 md:p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 px-1">
@@ -2106,28 +2145,6 @@ export default function App() {
                 </div>
               </section>
             )}
-
-            <section className="w-full py-5 border-y border-slate-800/70 flex flex-col items-center text-center gap-2">
-              {homeConfig.badge && (
-                <p className="text-[11px] uppercase tracking-[0.28em] text-amber-400 font-bold">
-                  {homeConfig.badge}
-                </p>
-              )}
-              <h1 className="text-4xl sm:text-5xl md:text-6xl font-black tracking-tight text-white">
-                {displaySiteName}
-              </h1>
-              {homeConfig.siteMotto && (
-                <p className="text-sm md:text-base text-amber-200/90 font-medium">
-                  {homeConfig.siteMotto}
-                </p>
-              )}
-              {homeConfig.pinnedNotice && (
-                <p className="text-xs text-slate-400 inline-flex items-center gap-1.5 pt-0.5">
-                  <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span>{homeConfig.pinnedNotice}</span>
-                </p>
-              )}
-            </section>
 
             <section className="flex flex-col lg:flex-row justify-between gap-5 items-start">
               <aside className="w-full lg:w-[340px] xl:w-[380px] shrink-0 rounded-3xl bg-[#0E1525] p-4 space-y-3 lg:sticky lg:top-20">
@@ -2336,7 +2353,7 @@ export default function App() {
                         <Heart className={`w-4 h-4 ${myFriends.includes(inspectedUser.id) ? "text-rose-400 fill-rose-400" : ""}`} />
                         {myFriends.includes(inspectedUser.id) ? "Arkadaş" : "Arkadaş Ekle"}
                       </button>
-                      {isCaptain && (
+                      {isCaptain && !teams.some((t) => t.members?.includes(inspectedUser.id)) && (
                         <button
                           onClick={() => invitePlayerToTeam(inspectedUser.id, inspectedUser.gamerTag)}
                           className={`px-3.5 py-2 rounded-xl bg-emerald-500/20 text-emerald-200 text-xs flex items-center gap-1.5 ${btnAnim}`}
@@ -2435,114 +2452,152 @@ export default function App() {
             </div>
 
             {teamsSubTab === "standings" ? (
-              <section className="bg-[#0E1525] rounded-3xl p-6 space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="text-[11px] uppercase tracking-wider text-amber-400 font-bold flex items-center gap-1.5">
-                      <Archive className="w-3.5 h-3.5" /> Puan & Turnuva Arşivi
-                    </p>
-                    <h2 className="text-xl font-black text-white">
-                      {selectedArchiveTournamentId === "overall" || !activeArchiveTournament
-                        ? "Genel Takım Sıralaması"
-                        : `${activeArchiveTournament.title} — Turnuva Sonuçları`}
-                    </h2>
-                  </div>
-
-                  <select
-                    value={selectedArchiveTournamentId}
-                    onChange={(e) => setSelectedArchiveTournamentId(e.target.value)}
-                    className="px-3.5 py-2.5 rounded-xl bg-slate-950 text-xs font-semibold text-amber-200"
-                  >
-                    <option value="overall">Genel Sıralama (Tüm Sezon)</option>
-                    {completedTournaments.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.title} (Tamamlandı)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {archiveTableRows.length === 0 ? (
-                  <p className="text-xs text-slate-400 py-6 text-center">Bu görünümde gösterilecek puan kaydı yok.</p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-sm">
-                      <thead className="text-xs text-slate-400 uppercase">
-                        <tr>
-                          <th className="py-3 px-3">#</th>
-                          <th className="py-3 px-3">Takım</th>
-                          {selectedArchiveTournamentId === "overall" && (
-                            <th className="py-3 px-3 text-center">Turnuva</th>
-                          )}
-                          <th className="py-3 px-3 text-right">Kill</th>
-                          <th className="py-3 px-3 text-right">Puan</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-800/50">
-                        {archiveTableRows.map((row, idx) => (
-                          <tr
-                            key={row.teamId || idx}
-                            onClick={() => row.teamId && openTeamPage(row.teamId)}
-                            className={`hover:bg-slate-900/70 ${btnAnim}`}
-                          >
-                            <td className="py-3 px-3 font-black text-amber-400">{idx + 1}.</td>
-                            <td className="py-3 px-3">
-                              <div className="flex items-center gap-3">
-                                <img
-                                  src={row.teamLogo || makeAvatar(row.teamName)}
-                                  alt=""
-                                  className="w-9 h-9 rounded-xl object-cover shrink-0"
-                                />
-                                <span className="font-bold text-white">{row.teamName}</span>
-                              </div>
-                            </td>
-                            {selectedArchiveTournamentId === "overall" && (
-                              <td className="py-3 px-3 text-center text-xs text-slate-300">
-                                {row.tournamentsPlayed ?? 0}
-                              </td>
-                            )}
-                            <td className="py-3 px-3 text-right text-slate-300">{row.kills ?? 0}</td>
-                            <td className="py-3 px-3 text-right font-black text-amber-300">{row.points ?? 0} P</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-                {completedTournaments.length > 0 && (
-                  <div className="pt-3 space-y-2.5">
-                    <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-                      Tamamlanan Turnuvalar ({completedTournaments.length})
-                    </h3>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        onClick={() => setSelectedArchiveTournamentId("overall")}
-                        className={`px-3 py-1.5 rounded-xl text-xs ${
-                          selectedArchiveTournamentId === "overall"
-                            ? "bg-amber-400/20 text-amber-200 font-bold"
-                            : "bg-slate-950 text-slate-300"
-                        } ${btnAnim}`}
-                      >
-                        Genel Tablo
-                      </button>
-                      {completedTournaments.map((t) => (
-                        <button
-                          key={t.id}
-                          onClick={() => setSelectedArchiveTournamentId(t.id)}
-                          className={`px-3 py-1.5 rounded-xl text-xs ${
-                            selectedArchiveTournamentId === t.id
-                              ? "bg-amber-400/20 text-amber-200 font-bold"
-                              : "bg-slate-950 text-slate-300"
-                          } ${btnAnim}`}
-                        >
-                          {t.title}
-                        </button>
-                      ))}
+              <div className="space-y-5">
+                <section className="bg-[#0E1525] rounded-3xl p-6 space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[11px] uppercase tracking-wider text-amber-400 font-bold flex items-center gap-1.5">
+                        <Archive className="w-3.5 h-3.5" /> Puan & Turnuva Arşivi
+                      </p>
+                      <h2 className="text-xl font-black text-white">
+                        {selectedArchiveTournamentId === "overall" || !activeArchiveTournament
+                          ? "Genel Takım Sıralaması"
+                          : `${activeArchiveTournament.title} — Turnuva Sonuçları`}
+                      </h2>
                     </div>
+
+                    <select
+                      value={selectedArchiveTournamentId}
+                      onChange={(e) => setSelectedArchiveTournamentId(e.target.value)}
+                      className="px-3.5 py-2.5 rounded-xl bg-slate-950 text-xs font-semibold text-amber-200"
+                    >
+                      <option value="overall">Genel Sıralama (Tüm Sezon)</option>
+                      {completedTournaments.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.title} (Tamamlandı)
+                        </option>
+                      ))}
+                    </select>
                   </div>
+
+                  {archiveTableRows.length === 0 ? (
+                    <p className="text-xs text-slate-400 py-6 text-center">Bu görünümde gösterilecek puan kaydı yok.</p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-sm">
+                        <thead className="text-xs text-slate-400 uppercase">
+                          <tr>
+                            <th className="py-3 px-3">#</th>
+                            <th className="py-3 px-3">Takım</th>
+                            {selectedArchiveTournamentId === "overall" && (
+                              <th className="py-3 px-3 text-center">Turnuva</th>
+                            )}
+                            <th className="py-3 px-3 text-right">Kill</th>
+                            <th className="py-3 px-3 text-right">Puan</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/50">
+                          {archiveTableRows.map((row, idx) => (
+                            <tr
+                              key={row.teamId || idx}
+                              onClick={() => row.teamId && openTeamPage(row.teamId)}
+                              className={`hover:bg-slate-900/70 ${btnAnim}`}
+                            >
+                              <td className="py-3 px-3 font-black text-amber-400">{idx + 1}.</td>
+                              <td className="py-3 px-3">
+                                <div className="flex items-center gap-3">
+                                  <img
+                                    src={row.teamLogo || makeAvatar(row.teamName)}
+                                    alt=""
+                                    className="w-9 h-9 rounded-xl object-cover shrink-0"
+                                  />
+                                  <span className="font-bold text-white">{row.teamName}</span>
+                                </div>
+                              </td>
+                              {selectedArchiveTournamentId === "overall" && (
+                                <td className="py-3 px-3 text-center text-xs text-slate-300">
+                                  {row.tournamentsPlayed ?? 0}
+                                </td>
+                              )}
+                              <td className="py-3 px-3 text-right text-slate-300">{row.kills ?? 0}</td>
+                              <td className="py-3 px-3 text-right font-black text-amber-300">{row.points ?? 0} P</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+
+                {recentThreeTournaments.length > 0 && (
+                  <section className="grid md:grid-cols-3 gap-4">
+                    {recentThreeTournaments.map((tour) => {
+                      const rows = sortStandings(
+                        (Array.isArray(tour.results) ? tour.results : []).map((r) => {
+                          const liveTeam = teams.find((tm) => tm.id === r.teamId);
+                          return {
+                            teamId: r.teamId,
+                            teamName: liveTeam?.name || r.teamName || "Takım",
+                            teamLogo: liveTeam?.logoUrl || r.teamLogo || "",
+                            points: Number(r.points || 0),
+                            kills: Number(r.kills || 0),
+                          };
+                        })
+                      );
+
+                      return (
+                        <div key={tour.id} className="bg-[#0E1525] rounded-3xl overflow-hidden flex flex-col">
+                          <div
+                            onClick={() => setSelectedArchiveTournamentId(tour.id)}
+                            className={`relative h-28 flex items-end p-4 bg-slate-950 ${btnAnim}`}
+                          >
+                            {tour.imageUrl && (
+                              <img
+                                src={tour.imageUrl}
+                                alt=""
+                                className="absolute inset-0 w-full h-full object-cover opacity-55"
+                              />
+                            )}
+                            <div className="absolute inset-0 bg-gradient-to-t from-[#0E1525] via-[#070B12]/70 to-transparent" />
+                            <h3 className="relative z-10 font-black text-base text-white truncate">
+                              {tour.title}
+                            </h3>
+                          </div>
+
+                          <div className="p-3.5 space-y-1.5 flex-1">
+                            {rows.length === 0 ? (
+                              <p className="text-xs text-slate-400 py-4 text-center">Sonuç girilmemiş.</p>
+                            ) : (
+                              rows.map((r, idx) => (
+                                <div
+                                  key={r.teamId || idx}
+                                  onClick={() => r.teamId && openTeamPage(r.teamId)}
+                                  className={`flex items-center justify-between gap-2 bg-slate-950/90 rounded-xl px-2.5 py-2 text-xs ${btnAnim}`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="w-5 h-5 rounded bg-amber-400/15 text-amber-300 font-black text-[10px] flex items-center justify-center shrink-0">
+                                      {idx + 1}
+                                    </span>
+                                    <img
+                                      src={r.teamLogo || makeAvatar(r.teamName)}
+                                      alt=""
+                                      className="w-6 h-6 rounded-md object-cover shrink-0"
+                                    />
+                                    <span className="font-bold text-white truncate">{r.teamName}</span>
+                                  </div>
+                                  <span className="font-black text-amber-300 shrink-0">
+                                    {r.points} P <span className="text-[10px] text-slate-400 font-normal">({r.kills}K)</span>
+                                  </span>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </section>
                 )}
-              </section>
+              </div>
             ) : (
               <div className="space-y-4">
                 {user && !myTeam && (
@@ -2836,45 +2891,62 @@ export default function App() {
             </div>
 
             {user && (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!postTitle.trim()) return;
-                  if (postType === "lfp" && !isCaptain) {
-                    return notify("Oyuncu arama ilanını sadece takım kaptanları açabilir.", "err");
-                  }
-                  const tag = currentProfile?.gamerTag || fallbackTagFromUid(user.uid);
-                  await addDoc(collection(db, "posts"), {
-                    type: postType,
-                    platform: currentProfile?.platform || "PS5",
-                    title: postTitle.trim(),
-                    desc: postDesc.trim(),
-                    authorId: user.uid,
-                    authorTag: tag,
-                    authorAvatar: currentProfile?.avatarUrl || "",
-                    teamId: postType === "lfp" ? myTeam?.id || null : null,
-                    teamName: postType === "lfp" ? myTeam?.name || "" : "",
-                    teamLogo: postType === "lfp" ? myTeam?.logoUrl || "" : "",
-                    pinned: false,
-                    createdAt: Date.now(),
-                  });
-                  setPostTitle("");
-                  setPostDesc("");
-                  notify("İlan yayınlandı.");
-                }}
-                className="bg-[#0E1525] rounded-2xl p-4 space-y-2.5"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <select value={postType} onChange={(e) => setPostType(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-950 text-xs">
-                    <option value="lft">Takım Arıyorum</option>
-                    {isCaptain && <option value="lfp">Oyuncu Arıyorum</option>}
-                  </select>
-                  <ConsoleLogo platform={currentProfile?.platform || "PS5"} size={22} />
-                  <input value={postTitle} onChange={(e) => setPostTitle(e.target.value)} placeholder="İlan başlığı" className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-950 text-sm" />
+              myActivePosts.length > 0 && !isAdmin ? (
+                <div className="bg-[#0E1525] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <p className="text-slate-300">
+                    Zaten aktif bir ilanınız var (<strong className="text-amber-300">{myActivePosts[0].title}</strong>). Yeni ilan açmak için mevcut ilanınızı silin.
+                  </p>
+                  <button
+                    onClick={() => deletePost(myActivePosts[0].id)}
+                    className={`px-3 py-1.5 rounded-xl bg-red-500/20 text-red-200 font-semibold flex items-center gap-1 ${btnAnim}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> İlanı Sil
+                  </button>
                 </div>
-                <input value={postDesc} onChange={(e) => setPostDesc(e.target.value)} placeholder="Detay / saat" className="w-full px-3 py-2 rounded-xl bg-slate-950 text-sm" />
-                <button className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>İlan Yayınla</button>
-              </form>
+              ) : (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!postTitle.trim()) return;
+                    if (myActivePosts.length > 0 && !isAdmin) {
+                      return notify("Aynı anda yalnızca 1 ilan paylaşabilirsin.", "err");
+                    }
+                    if (postType === "lfp" && !isCaptain) {
+                      return notify("Oyuncu arama ilanını sadece takım kaptanları açabilir.", "err");
+                    }
+                    const tag = currentProfile?.gamerTag || fallbackTagFromUid(user.uid);
+                    await addDoc(collection(db, "posts"), {
+                      type: postType,
+                      platform: currentProfile?.platform || "PS5",
+                      title: postTitle.trim(),
+                      desc: postDesc.trim(),
+                      authorId: user.uid,
+                      authorTag: tag,
+                      authorAvatar: currentProfile?.avatarUrl || "",
+                      teamId: postType === "lfp" ? myTeam?.id || null : null,
+                      teamName: postType === "lfp" ? myTeam?.name || "" : "",
+                      teamLogo: postType === "lfp" ? myTeam?.logoUrl || "" : "",
+                      pinned: false,
+                      createdAt: Date.now(),
+                    });
+                    setPostTitle("");
+                    setPostDesc("");
+                    notify("İlan yayınlandı.");
+                  }}
+                  className="bg-[#0E1525] rounded-2xl p-4 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select value={postType} onChange={(e) => setPostType(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-950 text-xs">
+                      <option value="lft">Takım Arıyorum</option>
+                      {isCaptain && <option value="lfp">Oyuncu Arıyorum</option>}
+                    </select>
+                    <ConsoleLogo platform={currentProfile?.platform || "PS5"} size={22} />
+                    <input value={postTitle} onChange={(e) => setPostTitle(e.target.value)} placeholder="İlan başlığı" className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-950 text-sm" />
+                  </div>
+                  <input value={postDesc} onChange={(e) => setPostDesc(e.target.value)} placeholder="Detay / saat" className="w-full px-3 py-2 rounded-xl bg-slate-950 text-sm" />
+                  <button className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>İlan Yayınla</button>
+                </form>
+              )
             )}
 
             <div className="space-y-3">
