@@ -64,6 +64,7 @@ import {
   ShieldCheck,
   Archive,
   Clock,
+  FolderArchive,
 } from "lucide-react";
 import { auth, db, ADMIN_EMAIL } from "./firebase";
 
@@ -368,6 +369,7 @@ export default function App() {
   const [scoringTournamentId, setScoringTournamentId] = useState(null);
   const [scoreDrafts, setScoreDrafts] = useState({});
   const [savingResults, setSavingResults] = useState(false);
+  const [decidingRegId, setDecidingRegId] = useState(null);
 
   const [manualStandingsForm, setManualStandingsForm] = useState({
     teamId: "",
@@ -402,6 +404,7 @@ export default function App() {
   const [postDesc, setPostDesc] = useState("");
 
   const [adminSubTab, setAdminSubTab] = useState("home");
+  const [adminTourFolder, setAdminTourFolder] = useState("active");
   const [homeForm, setHomeForm] = useState(DEFAULT_HOME);
   const [homeConfigLoaded, setHomeConfigLoaded] = useState(false);
 
@@ -682,7 +685,7 @@ export default function App() {
   );
 
   const pendingRegistrations = useMemo(
-    () => registrations.filter((r) => (r.status || "pending") === "pending"),
+    () => registrations.filter((r) => !r.status || r.status === "pending"),
     [registrations]
   );
 
@@ -766,42 +769,59 @@ export default function App() {
     [users, dmPeerId]
   );
 
+  // Genel puan tablosu: tamamlanan TÜM turnuvaların puan/kill/turnuva sayılarını toplar;
+  // admin panelinden manuel bonus/ayar girildiyse üzerine ekler.
   const overallTeamStandings = useMemo(() => {
     const map = new Map();
-
-    for (const docRow of overallStandingsDocs) {
-      const teamId = docRow.teamId || docRow.id;
-      if (!teamId) continue;
-      const liveTeam = teams.find((tm) => tm.id === teamId);
-      map.set(teamId, {
-        teamId,
-        teamName: liveTeam?.name || docRow.teamName || "Takım",
-        teamLogo: liveTeam?.logoUrl || docRow.teamLogo || "",
-        points: Number(docRow.points || 0),
-        kills: Number(docRow.kills || 0),
-        tournamentsPlayed: Number(docRow.tournamentsPlayed || 0),
-        manualOverride: !!docRow.manualOverride,
-      });
-    }
 
     for (const t of tournaments) {
       if (t.status !== "finished" || !Array.isArray(t.results)) continue;
       for (const r of t.results) {
-        if (!r?.teamId || map.has(r.teamId)) continue;
-        const liveTeam = teams.find((tm) => tm.id === r.teamId);
-        const prev = map.get(r.teamId) || {
-          teamId: r.teamId,
+        const teamId = String(r?.teamId || "").trim();
+        if (!teamId) continue;
+        const liveTeam = teams.find((tm) => tm.id === teamId);
+        const prev = map.get(teamId) || {
+          teamId,
           teamName: liveTeam?.name || r.teamName || "Takım",
           teamLogo: liveTeam?.logoUrl || r.teamLogo || "",
           points: 0,
           kills: 0,
           tournamentsPlayed: 0,
-          manualOverride: false,
+          manualBonusPoints: 0,
+          manualBonusKills: 0,
         };
+        prev.teamName = liveTeam?.name || r.teamName || prev.teamName;
+        prev.teamLogo = liveTeam?.logoUrl || r.teamLogo || prev.teamLogo;
         prev.points += Number(r.points || 0);
         prev.kills += Number(r.kills || 0);
         prev.tournamentsPlayed += 1;
-        map.set(r.teamId, prev);
+        map.set(teamId, prev);
+      }
+    }
+
+    for (const docRow of overallStandingsDocs) {
+      const teamId = String(docRow.teamId || docRow.id || "").trim();
+      if (!teamId) continue;
+      const liveTeam = teams.find((tm) => tm.id === teamId);
+      const bonusP = Number(docRow.manualBonusPoints || 0);
+      const bonusK = Number(docRow.manualBonusKills || 0);
+      const prev = map.get(teamId);
+      if (prev) {
+        prev.points = Math.max(0, prev.points + bonusP);
+        prev.kills = Math.max(0, prev.kills + bonusK);
+        prev.manualBonusPoints = bonusP;
+        prev.manualBonusKills = bonusK;
+      } else if (docRow.manualOverride || Number(docRow.points || 0) > 0 || Number(docRow.kills || 0) > 0) {
+        map.set(teamId, {
+          teamId,
+          teamName: liveTeam?.name || docRow.teamName || "Takım",
+          teamLogo: liveTeam?.logoUrl || docRow.teamLogo || "",
+          points: Math.max(0, Number(docRow.points || 0)),
+          kills: Math.max(0, Number(docRow.kills || 0)),
+          tournamentsPlayed: Number(docRow.tournamentsPlayed || 0),
+          manualBonusPoints: bonusP,
+          manualBonusKills: bonusK,
+        });
       }
     }
 
@@ -989,9 +1009,6 @@ export default function App() {
     const approved = Array.isArray(scoringTournament.approvedTeams)
       ? scoringTournament.approvedTeams
       : [];
-    const prevResults = Array.isArray(scoringTournament.results)
-      ? scoringTournament.results
-      : [];
 
     const results = sortStandings(
       approved
@@ -1025,30 +1042,17 @@ export default function App() {
         { merge: true }
       );
 
-      const prevMap = new Map(prevResults.map((r) => [r.teamId, r]));
-      const nextMap = new Map(results.map((r) => [r.teamId, r]));
-      const allTeamIds = new Set([...prevMap.keys(), ...nextMap.keys()]);
-
-      for (const teamId of allTeamIds) {
-        if (!teamId) continue;
-        const prevR = prevMap.get(teamId) || { points: 0, kills: 0 };
-        const nextR = nextMap.get(teamId) || { points: 0, kills: 0 };
-        const deltaPoints = Number(nextR.points || 0) - Number(prevR.points || 0);
-        const deltaKills = Number(nextR.kills || 0) - Number(prevR.kills || 0);
-        const playedDelta =
-          scoringTournament.status === "finished" ? 0 : nextMap.has(teamId) ? 1 : 0;
-
-        const existingDoc = overallStandingsDocs.find((d) => (d.teamId || d.id) === teamId);
-        const liveTeam = teams.find((x) => x.id === teamId);
+      for (const r of results) {
+        const liveTeam = teams.find((x) => x.id === r.teamId);
+        const existingDoc = overallStandingsDocs.find((d) => (d.teamId || d.id) === r.teamId);
         await setDoc(
-          doc(db, "overallStandings", teamId),
+          doc(db, "overallStandings", r.teamId),
           {
-            teamId: String(teamId),
-            teamName: String(liveTeam?.name || nextR.teamName || prevR.teamName || existingDoc?.teamName || "Takım"),
-            teamLogo: safeLogoForResult(liveTeam?.logoUrl || nextR.teamLogo || prevR.teamLogo || existingDoc?.teamLogo),
-            points: Math.max(0, Number(existingDoc?.points || 0) + deltaPoints),
-            kills: Math.max(0, Number(existingDoc?.kills || 0) + deltaKills),
-            tournamentsPlayed: Math.max(0, Number(existingDoc?.tournamentsPlayed || 0) + playedDelta),
+            teamId: String(r.teamId),
+            teamName: String(liveTeam?.name || r.teamName || existingDoc?.teamName || "Takım"),
+            teamLogo: safeLogoForResult(liveTeam?.logoUrl || r.teamLogo || existingDoc?.teamLogo),
+            manualBonusPoints: Number(existingDoc?.manualBonusPoints || 0),
+            manualBonusKills: Number(existingDoc?.manualBonusKills || 0),
             updatedAt: Date.now(),
           },
           { merge: true }
@@ -1060,7 +1064,7 @@ export default function App() {
       setSelectedArchiveTournamentId(finishedId);
       setTeamsSubTab("standings");
       setActiveTab("teams");
-      notify("Turnuva tamamlandı; puanlar genel tabloya işlendi ve Takımlar arşivine taşındı.");
+      notify("Turnuva tamamlandı; sonuçlar genel toplama eklendi ve Arşiv Turnuvalar klasörüne taşındı.");
     } catch (err) {
       notify(
         `Sonuçlar kaydedilemedi (${err?.code || "hata"}: ${err?.message || "izin veya bağlantı sorunu"})`,
@@ -1079,9 +1083,25 @@ export default function App() {
     const existing = overallStandingsDocs.find(
       (d) => (d.teamId || d.id) === manualStandingsForm.teamId
     );
-    const pts = Math.max(0, Math.floor(Number(manualStandingsForm.points) || 0));
-    const kills = Math.max(0, Math.floor(Number(manualStandingsForm.kills) || 0));
-    const played = Math.max(0, Math.floor(Number(manualStandingsForm.tournamentsPlayed) || 0));
+
+    const finishedSum = tournaments
+      .filter((t) => t.status === "finished" && Array.isArray(t.results))
+      .reduce(
+        (acc, t) => {
+          const row = t.results.find((r) => r.teamId === manualStandingsForm.teamId);
+          if (!row) return acc;
+          return {
+            points: acc.points + Number(row.points || 0),
+            kills: acc.kills + Number(row.kills || 0),
+          };
+        },
+        { points: 0, kills: 0 }
+      );
+
+    const targetPoints = Math.max(0, Math.floor(Number(manualStandingsForm.points) || 0));
+    const targetKills = Math.max(0, Math.floor(Number(manualStandingsForm.kills) || 0));
+    const bonusPoints = targetPoints - finishedSum.points;
+    const bonusKills = targetKills - finishedSum.kills;
 
     try {
       await setDoc(
@@ -1090,15 +1110,14 @@ export default function App() {
           teamId: String(manualStandingsForm.teamId),
           teamName: String(team?.name || existing?.teamName || "Takım"),
           teamLogo: safeLogoForResult(team?.logoUrl || existing?.teamLogo),
-          points: pts,
-          kills,
-          tournamentsPlayed: played,
+          manualBonusPoints: bonusPoints,
+          manualBonusKills: bonusKills,
           manualOverride: true,
           updatedAt: Date.now(),
         },
         { merge: true }
       );
-      notify("Genel puan tablosu güncellendi.");
+      notify("Genel puan ayarı güncellendi (turnuva toplamlarıyla senkron).");
     } catch (err) {
       notify(
         `Genel puan kaydedilemedi (${err?.code || "hata"}: ${err?.message || "izin sorunu"})`,
@@ -1500,18 +1519,27 @@ export default function App() {
     if (isRegistrationClosed(tour)) {
       return notify("Bu turnuvada kayıtlar kapatıldı.", "err");
     }
-    const isApproved = (tour.approvedTeams || []).some((t) => t.teamId === myTeam.id);
+    const tourId = String(tour.id || "").trim();
+    const teamId = String(myTeam.id || "").trim();
+    if (!tourId || !teamId) return notify("Takım veya turnuva bilgisi eksik.", "err");
+
+    const isApproved = (tour.approvedTeams || []).some((t) => String(t?.teamId || "") === teamId);
     if (isApproved) return notify("Takımınız bu turnuvada zaten onaylı.", "err");
+
     const exists = registrations.find(
-      (r) => r.tournamentId === tour.id && r.teamId === myTeam.id && r.status === "pending"
+      (r) =>
+        String(r.tournamentId || "") === tourId &&
+        String(r.teamId || "") === teamId &&
+        (!r.status || r.status === "pending")
     );
     if (exists) return notify("Zaten bekleyen başvurunuz var.", "err");
+
     try {
       await addDoc(collection(db, "registrations"), {
-        tournamentId: tour.id,
-        tournamentTitle: tour.title,
-        teamId: myTeam.id,
-        teamName: myTeam.name,
+        tournamentId: tourId,
+        tournamentTitle: tour.title || "Turnuva",
+        teamId,
+        teamName: myTeam.name || "Takım",
         teamLogo: safeLogoForResult(myTeam.logoUrl),
         captainId: user.uid,
         captainTag: currentProfile?.gamerTag || fallbackTagFromUid(user.uid),
@@ -1525,36 +1553,57 @@ export default function App() {
   };
 
   const decideTournamentRegistration = async (reg, approve) => {
+    if (!isAdmin) return notify("Admin yetkisi gerekli.", "err");
+    if (!reg || decidingRegId === reg.id) return;
+
+    const tourId = String(reg.tournamentId || "").trim();
+    const teamId = String(reg.teamId || "").trim();
+
+    setDecidingRegId(reg.id);
     try {
-      if (approve) {
-        const tourRef = doc(db, "tournaments", reg.tournamentId);
+      if (approve && tourId && teamId) {
+        const tourRef = doc(db, "tournaments", tourId);
         const snap = await getDoc(tourRef);
+        const liveTeam = teams.find((t) => t.id === teamId);
+        const entry = {
+          teamId,
+          teamName: String(liveTeam?.name || reg.teamName || "Takım"),
+          teamLogo: safeLogoForResult(liveTeam?.logoUrl || reg.teamLogo),
+          captainTag: String(reg.captainTag || liveTeam?.captainTag || ""),
+          approvedAt: Date.now(),
+        };
+
         if (snap.exists()) {
           const data = snap.data();
           const currentList = Array.isArray(data.approvedTeams) ? data.approvedTeams : [];
-          const exists = currentList.some((t) => t.teamId === reg.teamId);
-          const liveTeam = teams.find((t) => t.id === reg.teamId);
-          const nextList = exists
-            ? currentList
-            : [
-                ...currentList,
-                {
-                  teamId: reg.teamId,
-                  teamName: liveTeam?.name || reg.teamName,
-                  teamLogo: safeLogoForResult(liveTeam?.logoUrl || reg.teamLogo),
-                  captainTag: reg.captainTag || "",
-                  approvedAt: Date.now(),
-                },
-              ];
-          await updateDoc(tourRef, { approvedTeams: nextList });
+          const filtered = currentList.filter((t) => String(t?.teamId || "") !== teamId);
+          await setDoc(
+            tourRef,
+            { approvedTeams: [...filtered, entry] },
+            { merge: true }
+          );
         }
-        notify(`${reg.teamName} onaylandı ve turnuva kadrosuna eklendi.`);
-      } else {
+        notify(`${entry.teamName} onaylandı ve turnuva kadrosuna eklendi.`);
+      } else if (!approve) {
         notify("Başvuru reddedildi.");
       }
-      await deleteDoc(doc(db, "registrations", reg.id));
+
+      const matchingRegs = registrations.filter(
+        (r) =>
+          r.id === reg.id ||
+          (tourId &&
+            teamId &&
+            String(r.tournamentId || "") === tourId &&
+            String(r.teamId || "") === teamId &&
+            (!r.status || r.status === "pending"))
+      );
+      for (const item of matchingRegs) {
+        await deleteDoc(doc(db, "registrations", item.id)).catch(() => {});
+      }
     } catch (err) {
-      notify(`İşlem başarısız (${err.code || "hata"})`, "err");
+      notify(`İşlem başarısız (${err?.code || "hata"}: ${err?.message || "izin sorunu"})`, "err");
+    } finally {
+      setDecidingRegId(null);
     }
   };
 
@@ -1578,7 +1627,7 @@ export default function App() {
       setInspectedTournamentId(null);
       setActiveTab("tournaments");
     }
-    notify("Turnuva silindi (genel puan tablosuna dokunulmadı).");
+    notify("Turnuva silindi.");
   };
 
   const deleteNews = async (newsId) => {
@@ -1719,6 +1768,9 @@ export default function App() {
         Math.ceil((ONE_WEEK_MS - (Date.now() - Number(myTeam.lastIdentityChangeAt || 0))) / (24 * 60 * 60 * 1000))
       )
     : 0;
+
+  const adminVisibleTournaments =
+    adminTourFolder === "archive" ? completedTournaments : activeTournaments;
 
   const renderFriendCard = (u) => {
     const tag = u.gamerTag || fallbackTagFromUid(u.id);
@@ -2194,7 +2246,7 @@ export default function App() {
                           />
                           <div className="min-w-0">
                             <p className="font-bold text-xs truncate">{row.teamName}</p>
-                            <p className="text-[10px] text-slate-400">{row.kills} Kill</p>
+                            <p className="text-[10px] text-slate-400">{row.kills} Kill · {row.tournamentsPlayed} Turnuva</p>
                           </div>
                         </div>
                         <span className="text-xs font-black text-amber-300 shrink-0">{row.points} P</span>
@@ -2471,7 +2523,7 @@ export default function App() {
                       onChange={(e) => setSelectedArchiveTournamentId(e.target.value)}
                       className="px-3.5 py-2.5 rounded-xl bg-slate-950 text-xs font-semibold text-amber-200"
                     >
-                      <option value="overall">Genel Sıralama (Tüm Sezon)</option>
+                      <option value="overall">Genel Sıralama (Tüm Turnuvalar Toplamı)</option>
                       {completedTournaments.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.title} (Tamamlandı)
@@ -2985,7 +3037,7 @@ export default function App() {
                   const approvedTeams = Array.isArray(t.approvedTeams) ? t.approvedTeams : [];
                   const isApproved = !!(myTeam && approvedTeams.some((item) => item.teamId === myTeam.id));
                   const pendingReg = myTeam
-                    ? registrations.find((r) => r.tournamentId === t.id && r.teamId === myTeam.id && r.status === "pending")
+                    ? registrations.find((r) => r.tournamentId === t.id && r.teamId === myTeam.id && (!r.status || r.status === "pending"))
                     : null;
                   const closed = isRegistrationClosed(t);
 
@@ -3074,7 +3126,7 @@ export default function App() {
           const isFinished = inspectedTournament.status === "finished";
           const isApproved = !!(myTeam && approvedTeams.some((item) => item.teamId === myTeam.id));
           const pendingReg = myTeam
-            ? registrations.find((r) => r.tournamentId === inspectedTournament.id && r.teamId === myTeam.id && r.status === "pending")
+            ? registrations.find((r) => r.tournamentId === inspectedTournament.id && r.teamId === myTeam.id && (!r.status || r.status === "pending"))
             : null;
           const closed = isRegistrationClosed(inspectedTournament);
 
@@ -3543,7 +3595,7 @@ export default function App() {
                 { id: "slides", label: "Slaytlar" },
                 { id: "news", label: "Haberler" },
                 { id: "tournaments", label: "Turnuvalar" },
-                { id: "regs", label: "Başvurular" },
+                { id: "regs", label: `Başvurular (${pendingRegistrations.length})` },
                 { id: "users", label: "Kullanıcılar" },
               ].map((t) => (
                 <button key={t.id} onClick={() => setAdminSubTab(t.id)} className={`px-3 py-1.5 rounded-xl text-xs ${adminSubTab === t.id ? "bg-rose-500/20 text-rose-200" : "bg-slate-900"} ${btnAnim}`}>
@@ -3564,7 +3616,7 @@ export default function App() {
                         teamId: id,
                         points: found ? String(found.points) : "0",
                         kills: found ? String(found.kills) : "0",
-                        tournamentsPlayed: found ? String(found.tournamentsPlayed) : "1",
+                        tournamentsPlayed: found ? String(found.tournamentsPlayed) : "0",
                       });
                     }}
                     className="sm:col-span-2 px-3 py-2 rounded-xl bg-slate-950 text-xs"
@@ -3604,7 +3656,7 @@ export default function App() {
                         <span className="font-semibold">{row.teamName}</span>
                       </div>
                       <div className="flex items-center gap-3">
-                        <span className="font-bold text-amber-300">{row.points} P · {row.kills} Kill</span>
+                        <span className="font-bold text-amber-300">{row.points} P · {row.kills} Kill · {row.tournamentsPlayed} Turnuva</span>
                         <button
                           type="button"
                           onClick={() =>
@@ -3612,7 +3664,7 @@ export default function App() {
                               teamId: row.teamId,
                               points: String(row.points),
                               kills: String(row.kills),
-                              tournamentsPlayed: String(row.tournamentsPlayed || 1),
+                              tournamentsPlayed: String(row.tournamentsPlayed || 0),
                             })
                           }
                           className="text-amber-300 hover:underline"
@@ -3849,53 +3901,82 @@ export default function App() {
 
             {adminSubTab === "tournaments" && (
               <div className="space-y-3">
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (!tourTitle.trim()) return notify("Turnuva adı girin.", "err");
-                    try {
-                      await addDoc(collection(db, "tournaments"), {
-                        title: tourTitle.trim(),
-                        date: tourDate.trim(),
-                        registrationDeadline: tourRegDeadline.trim(),
-                        prize: tourPrize.trim(),
-                        rules: tourRules.trim(),
-                        imageUrl: tourImgData || "",
-                        mode: "registration",
-                        registrationClosed: false,
-                        status: "active",
-                        approvedTeams: [],
-                        results: [],
-                        matchDayInfo: "",
-                        createdAt: Date.now(),
-                      });
-                      setTourTitle("");
-                      setTourDate("");
-                      setTourRegDeadline("");
-                      setTourPrize("");
-                      setTourRules("");
-                      setTourImgData("");
-                      notify("Turnuva oluşturuldu.");
-                    } catch (err) {
-                      notify(
-                        `Turnuva açılamadı (${err?.code || "hata"}: ${err?.message || "izin veya boyut sorunu"})`,
-                        "err"
-                      );
-                    }
-                  }}
-                  className="grid sm:grid-cols-2 gap-2"
-                >
-                  <input value={tourTitle} onChange={(e) => setTourTitle(e.target.value)} placeholder="Turnuva adı" className="px-3 py-2 rounded-xl bg-slate-950 text-sm" />
-                  <input value={tourDate} onChange={(e) => setTourDate(e.target.value)} placeholder="Turnuva tarihi (örn. 15 Ocak 21:00)" className="px-3 py-2 rounded-xl bg-slate-950 text-sm" />
-                  <input value={tourRegDeadline} onChange={(e) => setTourRegDeadline(e.target.value)} placeholder="Son kayıt tarihi (örn. 14 Ocak 20:00)" className="px-3 py-2 rounded-xl bg-slate-950 text-sm" />
-                  <input value={tourPrize} onChange={(e) => setTourPrize(e.target.value)} placeholder="Ödül" className="px-3 py-2 rounded-xl bg-slate-950 text-sm" />
-                  <input value={tourRules} onChange={(e) => setTourRules(e.target.value)} placeholder="Kurallar" className="sm:col-span-2 px-3 py-2 rounded-xl bg-slate-950 text-sm" />
-                  <label className={`px-3 py-2 rounded-xl bg-slate-900 text-xs cursor-pointer flex items-center gap-1.5 ${btnAnim}`}>
-                    <Upload className="w-3.5 h-3.5" /> {tourImgData ? "Ana Afiş Seçildi" : "Ana Afiş Görseli"}
-                    <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImagePick(e, setTourImgData, 640)} />
-                  </label>
-                  <button className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>Oluştur</button>
-                </form>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAdminTourFolder("active")}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
+                        adminTourFolder === "active"
+                          ? "bg-amber-400 text-slate-950"
+                          : "bg-slate-950 text-slate-300"
+                      } ${btnAnim}`}
+                    >
+                      <Trophy className="w-3.5 h-3.5" /> Aktif Turnuvalar ({activeTournaments.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAdminTourFolder("archive")}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
+                        adminTourFolder === "archive"
+                          ? "bg-amber-400 text-slate-950"
+                          : "bg-slate-950 text-slate-300"
+                      } ${btnAnim}`}
+                    >
+                      <FolderArchive className="w-3.5 h-3.5" /> Arşiv Turnuvalar ({completedTournaments.length})
+                    </button>
+                  </div>
+                </div>
+
+                {adminTourFolder === "active" && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!tourTitle.trim()) return notify("Turnuva adı girin.", "err");
+                      try {
+                        await addDoc(collection(db, "tournaments"), {
+                          title: tourTitle.trim(),
+                          date: tourDate.trim(),
+                          registrationDeadline: tourRegDeadline.trim(),
+                          prize: tourPrize.trim(),
+                          rules: tourRules.trim(),
+                          imageUrl: tourImgData || "",
+                          mode: "registration",
+                          registrationClosed: false,
+                          status: "active",
+                          approvedTeams: [],
+                          results: [],
+                          matchDayInfo: "",
+                          createdAt: Date.now(),
+                        });
+                        setTourTitle("");
+                        setTourDate("");
+                        setTourRegDeadline("");
+                        setTourPrize("");
+                        setTourRules("");
+                        setTourImgData("");
+                        notify("Turnuva oluşturuldu.");
+                      } catch (err) {
+                        notify(
+                          `Turnuva açılamadı (${err?.code || "hata"}: ${err?.message || "izin veya boyut sorunu"})`,
+                          "err"
+                        );
+                      }
+                    }}
+                    className="grid sm:grid-cols-2 gap-2"
+                  >
+                    <input value={tourTitle} onChange={(e) => setTourTitle(e.target.value)} placeholder="Turnuva adı" className="px-3 py-2 rounded-xl bg-slate-950 text-sm" />
+                    <input value={tourDate} onChange={(e) => setTourDate(e.target.value)} placeholder="Turnuva tarihi (örn. 15 Ocak 21:00)" className="px-3 py-2 rounded-xl bg-slate-950 text-sm" />
+                    <input value={tourRegDeadline} onChange={(e) => setTourRegDeadline(e.target.value)} placeholder="Son kayıt tarihi (örn. 14 Ocak 20:00)" className="px-3 py-2 rounded-xl bg-slate-950 text-sm" />
+                    <input value={tourPrize} onChange={(e) => setTourPrize(e.target.value)} placeholder="Ödül" className="px-3 py-2 rounded-xl bg-slate-950 text-sm" />
+                    <input value={tourRules} onChange={(e) => setTourRules(e.target.value)} placeholder="Kurallar" className="sm:col-span-2 px-3 py-2 rounded-xl bg-slate-950 text-sm" />
+                    <label className={`px-3 py-2 rounded-xl bg-slate-900 text-xs cursor-pointer flex items-center gap-1.5 ${btnAnim}`}>
+                      <Upload className="w-3.5 h-3.5" /> {tourImgData ? "Ana Afiş Seçildi" : "Ana Afiş Görseli"}
+                      <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImagePick(e, setTourImgData, 640)} />
+                    </label>
+                    <button className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>Oluştur</button>
+                  </form>
+                )}
 
                 {editingTourId && (
                   <form
@@ -3947,52 +4028,63 @@ export default function App() {
                   </form>
                 )}
 
-                {tournaments.map((t) => {
-                  const closed = isRegistrationClosed(t);
-                  return (
-                    <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3 rounded-xl text-xs">
-                      <div>
-                        <span className="font-semibold">{t.title}</span>
-                        <span className="text-slate-400">
-                          {" "}· {t.status === "finished" ? "Tamamlandı (Arşivde)" : closed ? "Kayıt Kapalı" : "Kayıt Açık"}
-                          {t.registrationDeadline ? ` · Son Kayıt: ${t.registrationDeadline}` : ""}
-                          {" "}· {(t.approvedTeams || []).length} Takım
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button onClick={() => openScoringModal(t)} className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-200 font-semibold">
-                          {t.status === "finished" ? "Puan Düzenle" : "Bitir & Puan Ver"}
-                        </button>
-                        {t.status !== "finished" && (
-                          <button onClick={() => toggleTournamentMode(t)} className="px-2.5 py-1 rounded bg-sky-500/20 text-sky-200">
-                            {closed ? "Kayıtları Aç" : "Kayıtları Kapat"}
+                {adminVisibleTournaments.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-4 text-center">
+                    {adminTourFolder === "archive"
+                      ? "Arşiv turnuvalar klasöründe turnuva yok."
+                      : "Aktif turnuva bulunmuyor."}
+                  </p>
+                ) : (
+                  adminVisibleTournaments.map((t) => {
+                    const closed = isRegistrationClosed(t);
+                    return (
+                      <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3 rounded-xl text-xs">
+                        <div className="flex items-center gap-2.5">
+                          {t.imageUrl && <img src={t.imageUrl} alt="" className="w-11 h-8 rounded object-cover" />}
+                          <div>
+                            <span className="font-semibold">{t.title}</span>
+                            <span className="text-slate-400">
+                              {" "}· {t.status === "finished" ? "Arşivde" : closed ? "Kayıt Kapalı" : "Kayıt Açık"}
+                              {t.registrationDeadline ? ` · Son Kayıt: ${t.registrationDeadline}` : ""}
+                              {" "}· {(t.approvedTeams || []).length} Takım
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button onClick={() => openScoringModal(t)} className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-200 font-semibold">
+                            {t.status === "finished" ? "Puan Düzenle" : "Bitir & Puan Ver"}
                           </button>
-                        )}
-                        <button
-                          onClick={() => {
-                            setEditingTourId(t.id);
-                            setEditTourForm({
-                              title: t.title || "",
-                              date: t.date || "",
-                              registrationDeadline: t.registrationDeadline || "",
-                              prize: t.prize || "",
-                              rules: t.rules || "",
-                              imageUrl: t.imageUrl || "",
-                              mode: closed ? "matchday" : "registration",
-                              registrationClosed: closed,
-                              matchDayInfo: t.matchDayInfo || "",
-                            });
-                          }}
-                          className="text-amber-300"
-                          title="Düzenle"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button onClick={() => deleteTournament(t.id)} className="text-red-300"><Trash2 className="w-4 h-4" /></button>
+                          {t.status !== "finished" && (
+                            <button onClick={() => toggleTournamentMode(t)} className="px-2.5 py-1 rounded bg-sky-500/20 text-sky-200">
+                              {closed ? "Kayıtları Aç" : "Kayıtları Kapat"}
+                            </button>
+                          )}
+                          <button
+                            onClick={() => {
+                              setEditingTourId(t.id);
+                              setEditTourForm({
+                                title: t.title || "",
+                                date: t.date || "",
+                                registrationDeadline: t.registrationDeadline || "",
+                                prize: t.prize || "",
+                                rules: t.rules || "",
+                                imageUrl: t.imageUrl || "",
+                                mode: closed ? "matchday" : "registration",
+                                registrationClosed: closed,
+                                matchDayInfo: t.matchDayInfo || "",
+                              });
+                            }}
+                            className="text-amber-300"
+                            title="Düzenle"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button onClick={() => deleteTournament(t.id)} className="text-red-300"><Trash2 className="w-4 h-4" /></button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                )}
               </div>
             )}
 
@@ -4005,8 +4097,8 @@ export default function App() {
                     <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3 rounded-xl text-xs">
                       <span><b>{r.teamName}</b> · {r.tournamentTitle}</span>
                       <div className="flex gap-1.5">
-                        <button onClick={() => decideTournamentRegistration(r, true)} className="px-2.5 py-1 rounded bg-emerald-600 text-white flex items-center gap-1"><CheckCircle className="w-3.5 h-3.5" /> Onayla</button>
-                        <button onClick={() => decideTournamentRegistration(r, false)} className="px-2.5 py-1 rounded bg-red-600 text-white flex items-center gap-1"><XCircle className="w-3.5 h-3.5" /> Reddet</button>
+                        <button disabled={decidingRegId === r.id} onClick={() => decideTournamentRegistration(r, true)} className="px-2.5 py-1 rounded bg-emerald-600 text-white flex items-center gap-1 disabled:opacity-50"><CheckCircle className="w-3.5 h-3.5" /> Onayla</button>
+                        <button disabled={decidingRegId === r.id} onClick={() => decideTournamentRegistration(r, false)} className="px-2.5 py-1 rounded bg-red-600 text-white flex items-center gap-1 disabled:opacity-50"><XCircle className="w-3.5 h-3.5" /> Reddet</button>
                       </div>
                     </div>
                   ))
