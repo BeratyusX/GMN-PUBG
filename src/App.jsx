@@ -64,7 +64,6 @@ import {
   ShieldCheck,
   Archive,
   Clock,
-  Images,
 } from "lucide-react";
 import { auth, db, ADMIN_EMAIL } from "./firebase";
 
@@ -134,7 +133,7 @@ function validateRealEmail(rawEmail) {
   return null;
 }
 
-function fileToCompressedDataUrl(file, maxSize = 440, quality = 0.76) {
+function fileToCompressedDataUrl(file, maxSize = 440, quality = 0.74) {
   return new Promise((resolve, reject) => {
     if (!file || !file.type.startsWith("image/")) {
       reject(new Error("Lütfen geçerli bir görsel dosyası seçin."));
@@ -262,12 +261,12 @@ const PosterFadeImage = ({ src, className = "w-full h-48 object-cover" }) => (
 
 const DEFAULT_HOME = {
   siteName: "SOLACE LEAGUE",
-  siteMotto: "Rekabetin adresi — kadronu kur, puanları topla, zirveye yerleş.",
+  siteMotto: "Kadronu Kur, Puanları Topla, Zirveye Yerleş. Büyük Ödüller Seni Bekliyor!",
   brandTitle: "SOLACE",
   brandAccent: "LEAGUE",
   brandBadge: "SL",
   brandLogoUrl: "",
-  badge: "PUBG KONSOL TOPLULUK PLATFORMU",
+  badge: "XBOX - PS OYUNCULARININ TOPLANMA MERKEZİ",
   title: "Takımını bul, sahaya çık.",
   subtitle:
     "Takımları incele, kadro ilanlarından oyuncu profillerine gir, özel DM veya takım sohbetiyle organize ol ve turnuvalara kayıt yaptır.",
@@ -358,7 +357,6 @@ export default function App() {
   const [marketFilter, setMarketFilter] = useState("ALL");
   const [selectedNewsId, setSelectedNewsId] = useState(null);
   const [inspectedTournamentId, setInspectedTournamentId] = useState(null);
-  const [activeGalleryIdx, setActiveGalleryIdx] = useState(0);
   const [inspectedTeamId, setInspectedTeamId] = useState(null);
   const [inspectedUserId, setInspectedUserId] = useState(null);
   const [friendsModalOpen, setFriendsModalOpen] = useState(false);
@@ -425,7 +423,6 @@ export default function App() {
   const [tourPrize, setTourPrize] = useState("");
   const [tourRules, setTourRules] = useState("");
   const [tourImgData, setTourImgData] = useState("");
-  const [tourGallery, setTourGallery] = useState([]);
   const [editingTourId, setEditingTourId] = useState(null);
   const [editTourForm, setEditTourForm] = useState({
     title: "",
@@ -434,7 +431,6 @@ export default function App() {
     prize: "",
     rules: "",
     imageUrl: "",
-    galleryUrls: [],
     mode: "registration",
     registrationClosed: false,
     matchDayInfo: "",
@@ -893,25 +889,6 @@ export default function App() {
     }
   };
 
-  const handleMultiGalleryPick = async (e, appendFn, maxSize = 680) => {
-    const files = Array.from(e.target.files || []);
-    if (!files.length) return;
-    const added = [];
-    for (const file of files.slice(0, 6)) {
-      try {
-        const url = await fileToCompressedDataUrl(file, maxSize);
-        added.push(url);
-      } catch (err) {
-        notify(err.message || "Görsel yüklenemedi.", "err");
-      }
-    }
-    if (added.length) {
-      appendFn((prev) => [...(Array.isArray(prev) ? prev : []), ...added]);
-      notify(`${added.length} galeri görseli eklendi.`);
-    }
-    e.target.value = "";
-  };
-
   const openUserPage = (targetUid) => {
     if (!targetUid) return;
     setFriendsModalOpen(false);
@@ -941,7 +918,6 @@ export default function App() {
     if (!["playerDetail", "teamDetail", "tournamentDetail"].includes(activeTab)) {
       setReturnTab(activeTab);
     }
-    setActiveGalleryIdx(0);
     setInspectedTournamentId(tour.id);
     setActiveTab("tournamentDetail");
   };
@@ -2131,8 +2107,30 @@ export default function App() {
               </section>
             )}
 
-            <section className="flex flex-col lg:flex-row gap-5 items-start">
-              <aside className="w-full lg:w-[330px] xl:w-[360px] shrink-0 rounded-3xl bg-[#0E1525] p-4 space-y-3 lg:sticky lg:top-20">
+            <section className="w-full py-5 border-y border-slate-800/70 flex flex-col items-center text-center gap-2">
+              {homeConfig.badge && (
+                <p className="text-[11px] uppercase tracking-[0.28em] text-amber-400 font-bold">
+                  {homeConfig.badge}
+                </p>
+              )}
+              <h1 className="text-4xl sm:text-5xl md:text-6xl font-black tracking-tight text-white">
+                {displaySiteName}
+              </h1>
+              {homeConfig.siteMotto && (
+                <p className="text-sm md:text-base text-amber-200/90 font-medium">
+                  {homeConfig.siteMotto}
+                </p>
+              )}
+              {homeConfig.pinnedNotice && (
+                <p className="text-xs text-slate-400 inline-flex items-center gap-1.5 pt-0.5">
+                  <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>{homeConfig.pinnedNotice}</span>
+                </p>
+              )}
+            </section>
+
+            <section className="flex flex-col lg:flex-row justify-between gap-5 items-start">
+              <aside className="w-full lg:w-[340px] xl:w-[380px] shrink-0 rounded-3xl bg-[#0E1525] p-4 space-y-3 lg:sticky lg:top-20">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <p className="text-[10px] uppercase tracking-widest text-amber-400 font-bold">Lig Tablosu</p>
@@ -2189,45 +2187,7 @@ export default function App() {
                 )}
               </aside>
 
-              <div className="flex-1 min-w-0 space-y-5">
-                <section className="py-5 text-center space-y-2 rounded-3xl bg-[#0E1525]/65 px-5">
-                  {homeConfig.badge && (
-                    <p className="text-[11px] uppercase tracking-[0.25em] text-amber-400/90 font-bold">
-                      {homeConfig.badge}
-                    </p>
-                  )}
-                  <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-white">
-                    {displaySiteName}
-                  </h1>
-                  {homeConfig.siteMotto && (
-                    <p className="max-w-2xl mx-auto text-sm text-amber-200/90 font-medium">
-                      {homeConfig.siteMotto}
-                    </p>
-                  )}
-                  {homeConfig.pinnedNotice && (
-                    <div className="inline-flex items-center gap-2 text-xs text-amber-200 bg-amber-500/10 rounded-xl px-4 py-2 mt-1">
-                      <Pin className="w-4 h-4 shrink-0" />
-                      <span>{homeConfig.pinnedNotice}</span>
-                    </div>
-                  )}
-                </section>
-
-                {homeConfig.heroImageUrl && (
-                  <section className="rounded-3xl bg-[#0E1525] overflow-hidden">
-                    <div className="grid md:grid-cols-2 gap-6 p-6 items-center">
-                      <div className="space-y-2">
-                        <h2 className="text-xl font-black">{homeConfig.title}</h2>
-                        <p className="text-sm text-slate-300">{homeConfig.subtitle}</p>
-                      </div>
-                      <div className="h-52 rounded-2xl overflow-hidden">
-                        <img src={homeConfig.heroImageUrl} alt="" className="w-full h-full object-cover" />
-                      </div>
-                    </div>
-                  </section>
-                )}
-              </div>
-
-              <aside className="w-full lg:w-[340px] xl:w-[380px] shrink-0 rounded-3xl bg-[#0E1525] p-4 space-y-3 lg:sticky lg:top-20">
+              <aside className="w-full lg:w-[340px] xl:w-[380px] shrink-0 rounded-3xl bg-[#0E1525] p-4 space-y-3 lg:sticky lg:top-20 lg:ml-auto">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <p className="text-[10px] uppercase tracking-widest text-sky-400 font-bold">Canlı Akış</p>
@@ -2250,6 +2210,20 @@ export default function App() {
                 )}
               </aside>
             </section>
+
+            {homeConfig.heroImageUrl && (
+              <section className="rounded-3xl bg-[#0E1525] overflow-hidden">
+                <div className="grid md:grid-cols-2 gap-6 p-6 items-center">
+                  <div className="space-y-2">
+                    <h2 className="text-xl font-black">{homeConfig.title}</h2>
+                    <p className="text-sm text-slate-300">{homeConfig.subtitle}</p>
+                  </div>
+                  <div className="h-52 rounded-2xl overflow-hidden">
+                    <img src={homeConfig.heroImageUrl} alt="" className="w-full h-full object-cover" />
+                  </div>
+                </div>
+              </section>
+            )}
           </div>
         )}
 
@@ -2942,7 +2916,6 @@ export default function App() {
                     ? registrations.find((r) => r.tournamentId === t.id && r.teamId === myTeam.id && r.status === "pending")
                     : null;
                   const closed = isRegistrationClosed(t);
-                  const galleryCount = Array.isArray(t.galleryUrls) ? t.galleryUrls.length : 0;
 
                   return (
                     <div key={t.id} className="bg-[#0E1525] rounded-2xl overflow-hidden flex flex-col">
@@ -2969,17 +2942,12 @@ export default function App() {
                               </span>
                             )}
                             <span>· {t.prize} · {approvedTeams.length} Takım</span>
-                            {galleryCount > 0 && (
-                              <span className="text-sky-300 inline-flex items-center gap-1">
-                                <Images className="w-3 h-3" /> +{galleryCount} Görsel
-                              </span>
-                            )}
                           </p>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           <button onClick={() => openTournamentPage(t)} className={`px-3 py-1.5 rounded-xl bg-slate-900 text-xs ${btnAnim}`}>
-                            Detay & Galeri
+                            Detay
                           </button>
                           {isApproved ? (
                             <span className="px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-200 text-xs font-semibold flex items-center gap-1">
@@ -3037,11 +3005,6 @@ export default function App() {
             ? registrations.find((r) => r.tournamentId === inspectedTournament.id && r.teamId === myTeam.id && r.status === "pending")
             : null;
           const closed = isRegistrationClosed(inspectedTournament);
-          const allImages = [
-            ...(inspectedTournament.imageUrl ? [inspectedTournament.imageUrl] : []),
-            ...(Array.isArray(inspectedTournament.galleryUrls) ? inspectedTournament.galleryUrls : []),
-          ];
-          const currentDetailImg = allImages[activeGalleryIdx] || allImages[0] || "";
 
           if (isFinished) {
             return (
@@ -3111,24 +3074,8 @@ export default function App() {
               </button>
 
               <section className="bg-[#0E1525] rounded-3xl overflow-hidden">
-                {currentDetailImg && (
-                  <PosterFadeImage src={currentDetailImg} className="w-full h-64 md:h-80 object-cover slide-smooth" />
-                )}
-                {allImages.length > 1 && (
-                  <div className="px-6 md:px-8 flex flex-wrap gap-2">
-                    {allImages.map((imgUrl, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => setActiveGalleryIdx(idx)}
-                        className={`rounded-xl overflow-hidden transition ${
-                          idx === activeGalleryIdx ? "ring-2 ring-amber-400 opacity-100" : "opacity-60 hover:opacity-100"
-                        } ${btnAnim}`}
-                      >
-                        <img src={imgUrl} alt="" className="w-20 h-14 object-cover" />
-                      </button>
-                    ))}
-                  </div>
+                {inspectedTournament.imageUrl && (
+                  <PosterFadeImage src={inspectedTournament.imageUrl} className="w-full h-64 md:h-80 object-cover" />
                 )}
 
                 <div className="p-6 md:p-8 space-y-6">
@@ -3833,25 +3780,36 @@ export default function App() {
                 <form
                   onSubmit={async (e) => {
                     e.preventDefault();
-                    if (!tourTitle.trim()) return;
-                    await addDoc(collection(db, "tournaments"), {
-                      title: tourTitle.trim(),
-                      date: tourDate.trim(),
-                      registrationDeadline: tourRegDeadline.trim(),
-                      prize: tourPrize.trim(),
-                      rules: tourRules.trim(),
-                      imageUrl: tourImgData,
-                      galleryUrls: tourGallery,
-                      mode: "registration",
-                      registrationClosed: false,
-                      status: "active",
-                      approvedTeams: [],
-                      results: [],
-                      matchDayInfo: "",
-                      createdAt: Date.now(),
-                    });
-                    setTourTitle(""); setTourDate(""); setTourRegDeadline(""); setTourPrize(""); setTourRules(""); setTourImgData(""); setTourGallery([]);
-                    notify("Turnuva eklendi.");
+                    if (!tourTitle.trim()) return notify("Turnuva adı girin.", "err");
+                    try {
+                      await addDoc(collection(db, "tournaments"), {
+                        title: tourTitle.trim(),
+                        date: tourDate.trim(),
+                        registrationDeadline: tourRegDeadline.trim(),
+                        prize: tourPrize.trim(),
+                        rules: tourRules.trim(),
+                        imageUrl: tourImgData || "",
+                        mode: "registration",
+                        registrationClosed: false,
+                        status: "active",
+                        approvedTeams: [],
+                        results: [],
+                        matchDayInfo: "",
+                        createdAt: Date.now(),
+                      });
+                      setTourTitle("");
+                      setTourDate("");
+                      setTourRegDeadline("");
+                      setTourPrize("");
+                      setTourRules("");
+                      setTourImgData("");
+                      notify("Turnuva oluşturuldu.");
+                    } catch (err) {
+                      notify(
+                        `Turnuva açılamadı (${err?.code || "hata"}: ${err?.message || "izin veya boyut sorunu"})`,
+                        "err"
+                      );
+                    }
                   }}
                   className="grid sm:grid-cols-2 gap-2"
                 >
@@ -3862,34 +3820,33 @@ export default function App() {
                   <input value={tourRules} onChange={(e) => setTourRules(e.target.value)} placeholder="Kurallar" className="sm:col-span-2 px-3 py-2 rounded-xl bg-slate-950 text-sm" />
                   <label className={`px-3 py-2 rounded-xl bg-slate-900 text-xs cursor-pointer flex items-center gap-1.5 ${btnAnim}`}>
                     <Upload className="w-3.5 h-3.5" /> {tourImgData ? "Ana Afiş Seçildi" : "Ana Afiş Görseli"}
-                    <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImagePick(e, setTourImgData, 760)} />
+                    <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImagePick(e, setTourImgData, 640)} />
                   </label>
-                  <label className={`px-3 py-2 rounded-xl bg-slate-900 text-xs cursor-pointer flex items-center gap-1.5 ${btnAnim}`}>
-                    <Images className="w-3.5 h-3.5" /> Detay Galerisi Ekle ({tourGallery.length})
-                    <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => handleMultiGalleryPick(e, setTourGallery, 760)} />
-                  </label>
-                  <button className={`sm:col-span-2 px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>Oluştur</button>
+                  <button className={`px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs ${btnAnim}`}>Oluştur</button>
                 </form>
 
                 {editingTourId && (
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
-                      const closed = editTourForm.mode === "matchday" || !!editTourForm.registrationClosed;
-                      await updateDoc(doc(db, "tournaments", editingTourId), {
-                        title: editTourForm.title.trim(),
-                        date: editTourForm.date.trim(),
-                        registrationDeadline: (editTourForm.registrationDeadline || "").trim(),
-                        prize: editTourForm.prize.trim(),
-                        rules: editTourForm.rules.trim(),
-                        imageUrl: editTourForm.imageUrl,
-                        galleryUrls: Array.isArray(editTourForm.galleryUrls) ? editTourForm.galleryUrls : [],
-                        mode: closed ? "matchday" : "registration",
-                        registrationClosed: closed,
-                        matchDayInfo: editTourForm.matchDayInfo || "",
-                      });
-                      setEditingTourId(null);
-                      notify("Turnuva güncellendi.");
+                      try {
+                        const closed = editTourForm.mode === "matchday" || !!editTourForm.registrationClosed;
+                        await updateDoc(doc(db, "tournaments", editingTourId), {
+                          title: editTourForm.title.trim(),
+                          date: editTourForm.date.trim(),
+                          registrationDeadline: (editTourForm.registrationDeadline || "").trim(),
+                          prize: editTourForm.prize.trim(),
+                          rules: editTourForm.rules.trim(),
+                          imageUrl: editTourForm.imageUrl || "",
+                          mode: closed ? "matchday" : "registration",
+                          registrationClosed: closed,
+                          matchDayInfo: editTourForm.matchDayInfo || "",
+                        });
+                        setEditingTourId(null);
+                        notify("Turnuva güncellendi.");
+                      } catch (err) {
+                        notify(`Güncellenemedi (${err?.code || "hata"})`, "err");
+                      }
                     }}
                     className="bg-slate-950 rounded-2xl p-4 space-y-2.5"
                   >
@@ -3911,27 +3868,7 @@ export default function App() {
                     <div className="flex flex-wrap gap-2">
                       <label className={`px-3 py-2 rounded-xl bg-slate-900 text-xs cursor-pointer ${btnAnim}`}>
                         Afiş Değiştir
-                        <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImagePick(e, (url) => setEditTourForm((p) => ({ ...p, imageUrl: url })), 760)} />
-                      </label>
-                      <label className={`px-3 py-2 rounded-xl bg-slate-900 text-xs cursor-pointer ${btnAnim}`}>
-                        Galeri Ekle ({(editTourForm.galleryUrls || []).length})
-                        <input
-                          type="file"
-                          accept="image/*"
-                          multiple
-                          className="hidden"
-                          onChange={(e) =>
-                            handleMultiGalleryPick(
-                              e,
-                              (fn) =>
-                                setEditTourForm((p) => ({
-                                  ...p,
-                                  galleryUrls: typeof fn === "function" ? fn(p.galleryUrls || []) : fn,
-                                })),
-                              760
-                            )
-                          }
-                        />
+                        <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImagePick(e, (url) => setEditTourForm((p) => ({ ...p, imageUrl: url })), 640)} />
                       </label>
                       <button className={`px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs ${btnAnim}`}>Kaydet</button>
                     </div>
@@ -3969,7 +3906,6 @@ export default function App() {
                               prize: t.prize || "",
                               rules: t.rules || "",
                               imageUrl: t.imageUrl || "",
-                              galleryUrls: Array.isArray(t.galleryUrls) ? t.galleryUrls : [],
                               mode: closed ? "matchday" : "registration",
                               registrationClosed: closed,
                               matchDayInfo: t.matchDayInfo || "",
