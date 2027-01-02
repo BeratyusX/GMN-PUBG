@@ -319,6 +319,15 @@ const sortStandings = (rows = []) =>
 
 const safeLogoForResult = (logo = "") => (typeof logo === "string" ? logo : "");
 
+const sanitizeLogoForDoc = (logo = "") => {
+  if (typeof logo !== "string") return "";
+  const trimmed = logo.trim();
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    return trimmed;
+  }
+  return "";
+};
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -769,8 +778,6 @@ export default function App() {
     [users, dmPeerId]
   );
 
-  // Genel puan tablosu: tamamlanan TÜM turnuvaların puan/kill/turnuva sayılarını toplar;
-  // admin panelinden manuel bonus/ayar girildiyse üzerine ekler.
   const overallTeamStandings = useMemo(() => {
     const map = new Map();
 
@@ -1021,12 +1028,17 @@ export default function App() {
           return {
             teamId: String(tm.teamId),
             teamName: String(liveTeam?.name || tm.teamName || "Takım"),
-            teamLogo: safeLogoForResult(liveTeam?.logoUrl || tm.teamLogo),
+            teamLogo: sanitizeLogoForDoc(liveTeam?.logoUrl || tm.teamLogo),
             points: Number.isFinite(parsedPoints) && parsedPoints >= 0 ? Math.floor(parsedPoints) : 0,
             kills: Number.isFinite(parsedKills) && parsedKills >= 0 ? Math.floor(parsedKills) : 0,
           };
         })
     );
+
+    const sanitizedApproved = approved.map((tm) => ({
+      ...tm,
+      teamLogo: sanitizeLogoForDoc(tm?.teamLogo),
+    }));
 
     setSavingResults(true);
     try {
@@ -1036,6 +1048,7 @@ export default function App() {
           status: "finished",
           mode: "matchday",
           registrationClosed: true,
+          approvedTeams: sanitizedApproved,
           results,
           finishedAt: Date.now(),
         },
@@ -1050,7 +1063,7 @@ export default function App() {
           {
             teamId: String(r.teamId),
             teamName: String(liveTeam?.name || r.teamName || existingDoc?.teamName || "Takım"),
-            teamLogo: safeLogoForResult(liveTeam?.logoUrl || r.teamLogo || existingDoc?.teamLogo),
+            teamLogo: sanitizeLogoForDoc(liveTeam?.logoUrl || r.teamLogo || existingDoc?.teamLogo),
             manualBonusPoints: Number(existingDoc?.manualBonusPoints || 0),
             manualBonusKills: Number(existingDoc?.manualBonusKills || 0),
             updatedAt: Date.now(),
@@ -1109,7 +1122,7 @@ export default function App() {
         {
           teamId: String(manualStandingsForm.teamId),
           teamName: String(team?.name || existing?.teamName || "Takım"),
-          teamLogo: safeLogoForResult(team?.logoUrl || existing?.teamLogo),
+          teamLogo: sanitizeLogoForDoc(team?.logoUrl || existing?.teamLogo),
           manualBonusPoints: bonusPoints,
           manualBonusKills: bonusKills,
           manualOverride: true,
@@ -1540,7 +1553,7 @@ export default function App() {
         tournamentTitle: tour.title || "Turnuva",
         teamId,
         teamName: myTeam.name || "Takım",
-        teamLogo: safeLogoForResult(myTeam.logoUrl),
+        teamLogo: sanitizeLogoForDoc(myTeam.logoUrl),
         captainId: user.uid,
         captainTag: currentProfile?.gamerTag || fallbackTagFromUid(user.uid),
         status: "pending",
@@ -1568,7 +1581,7 @@ export default function App() {
         const entry = {
           teamId,
           teamName: String(liveTeam?.name || reg.teamName || "Takım"),
-          teamLogo: safeLogoForResult(liveTeam?.logoUrl || reg.teamLogo),
+          teamLogo: sanitizeLogoForDoc(liveTeam?.logoUrl || reg.teamLogo),
           captainTag: String(reg.captainTag || liveTeam?.captainTag || ""),
           approvedAt: Date.now(),
         };
@@ -1576,10 +1589,15 @@ export default function App() {
         if (snap.exists()) {
           const data = snap.data();
           const currentList = Array.isArray(data.approvedTeams) ? data.approvedTeams : [];
-          const filtered = currentList.filter((t) => String(t?.teamId || "") !== teamId);
+          const sanitizedList = currentList
+            .filter((t) => String(t?.teamId || "") !== teamId)
+            .map((t) => ({
+              ...t,
+              teamLogo: sanitizeLogoForDoc(t?.teamLogo),
+            }));
           await setDoc(
             tourRef,
-            { approvedTeams: [...filtered, entry] },
+            { approvedTeams: [...sanitizedList, entry] },
             { merge: true }
           );
         }
@@ -2977,7 +2995,7 @@ export default function App() {
                       authorAvatar: currentProfile?.avatarUrl || "",
                       teamId: postType === "lfp" ? myTeam?.id || null : null,
                       teamName: postType === "lfp" ? myTeam?.name || "" : "",
-                      teamLogo: postType === "lfp" ? myTeam?.logoUrl || "" : "",
+                      teamLogo: postType === "lfp" ? sanitizeLogoForDoc(myTeam?.logoUrl) : "",
                       pinned: false,
                       createdAt: Date.now(),
                     });
